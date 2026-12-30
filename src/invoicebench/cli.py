@@ -1,0 +1,86 @@
+import argparse
+import sys
+from pathlib import Path
+
+import anthropic
+
+from . import dataset, generate
+from .extract import PRICES, ClaudeExtractor, RulesExtractor
+from .run import Budget, run
+from .schema import FIELD_KINDS
+from .score import summarise
+
+
+def report(results: dict[str, dict]) -> str:
+    lines = [
+        "| Model | Invoices | Fields correct | Invoices fully correct (95% interval) "
+        "| Failed | Cost per invoice | p95 time |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for name, s in results.items():
+        low, high = s["perfect_ci"]
+        each = s["cost_usd"] / s["documents"] if s["documents"] else 0
+        lines.append(
+            f"| {name} | {s['documents']} | {s['field_accuracy']:.1%} "
+            f"| {s['perfect_documents']:.1%} ({low:.1%} to {high:.1%}) | {s['failed_documents']} "
+            f"| ${each:.4f} | {s['p95_seconds']:.2f}s |"
+        )
+    lines += ["", "| Field | " + " | ".join(results) + " |", "| --- |" + " --- |" * len(results)]
+    for field in FIELD_KINDS:
+        cells = [s["per_field"].get(field) for s in results.values()]
+        lines.append(
+            f"| {field} | " + " | ".join("-" if c is None else f"{c:.1%}" for c in cells) + " |"
+        )
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="invoicebench")
+    commands = parser.add_subparsers(dest="command", required=True)
+    make = commands.add_parser("generate", help="create invoices with exact labels")
+    make.add_argument("root", type=Path)
+    make.add_argument("--count", type=int, default=60)
+    make.add_argument("--seed", type=int, default=7)
+    bench = commands.add_parser("run", help="measure accuracy and cost for each model")
+    bench.add_argument("root", type=Path)
+    bench.add_argument("--models", nargs="+", default=["rules"], choices=["rules", *PRICES])
+    bench.add_argument("--limit", type=int, help="use only the first N invoices")
+    bench.add_argument("--max-cost", type=float, default=1.0, help="USD limit for this command")
+    bench.add_argument("--effort", default="low", choices=["low", "medium", "high"])
+    bench.add_argument("--out", type=Path, default=Path("runs/latest"),
+                       help="results folder; use a new one after changing prompt or data")
+    args = parser.parse_args(argv)
+
+    if args.command == "generate":
+        generate.generate(args.root, args.count, args.seed)
+        print(f"Wrote {args.count} invoices to {args.root}")
+        return 0
+
+    docs = dataset.load(args.root)[: args.limit]
+    budget, results, skipped = Budget(args.max_cost), {}, 0
+    try:
+        for model in args.models:
+            if model == "rules":
+                extractor, stem = RulesExtractor(), "rules"
+            else:
+                extractor = ClaudeExtractor(model, effort=args.effort)
+                stem = f"{model}-{args.effort}"
+            rows, missed = run(extractor, docs, args.out / f"{stem}.jsonl", budget)
+            results[model] = summarise(rows)
+            skipped += missed
+    except anthropic.APIStatusError as e:
+        print(f"Stopped: the API returned {e.status_code}: {e.message}", file=sys.stderr)
+        return 1
+    except TypeError as e:  # The SDK raises this when it finds no credentials.
+        if "authentication method" not in str(e):
+            raise
+        print("Stopped: no Claude credentials. Set ANTHROPIC_API_KEY.", file=sys.stderr)
+        return 1
+    text = report(results)
+    (args.out / "report.md").write_text(text + "\n", encoding="utf-8")
+    print(text)
+    print(f"\nSpent ${budget.spent:.4f} of the ${args.max_cost:.2f} limit.")
+    if skipped:
+        print(f"INCOMPLETE: the cost limit skipped {skipped} invoices.", file=sys.stderr)
+        return 2
+    return 0
