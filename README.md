@@ -9,8 +9,6 @@ open. [How this was measured](#confidence-results)
 
 ![Accuracy of approved fields against the share approved](docs/confidence.svg)
 
-**Status: in progress.** Line items are still being added to the pipeline and the review screen.
-
 **[Try the review screen](https://bishnoimukesh.github.io/invoice-extraction-pipeline/demo/)** in
 your browser, with made-up invoices or your own. Files you add never leave your computer. The demo
 reads them with simple rules, not with the AI model, and reads clean invoices far better than poor
@@ -134,10 +132,15 @@ What to keep in mind:
 | --- | --- | --- | --- |
 | Qwen3-VL 4B | 196 real receipts (CORD, amounts only) | 89.7% | 80.6% |
 | Qwen3-VL 2B | 196 real receipts (CORD, amounts only) | 82.8% | 73.5% |
+| Qwen3-VL 2B | 200 generated invoices, ten unseen layouts (FATURA) | 99.2% | 93.5% |
+| Qwen3-VL 4B | 200 generated invoices, ten unseen layouts (FATURA) | 99.0% | 92.5% |
 | Qwen3-VL 4B | 40 generated invoices (FATURA) | about 98% | 90.0% |
 | Qwen3-VL 2B | 40 generated invoices (FATURA) | about 97% | 85.0% |
 | Qwen3.5 4B | 40 generated invoices (FATURA) | about 97% | 82.5% |
 | Regular expressions | 150 generated invoices | 87.4% | 66.7% |
+
+The ten unseen layouts were read once, at the end. The buyer's name was the weakest field, at about
+96%. On these clean pages the smaller model is as good as the larger one; on photos of receipts it is not.
 
 On a free GitHub machine without a graphics card, half of the receipts took under 58 seconds with
 the 2B model and under 95 seconds with the 4B model.
@@ -181,6 +184,9 @@ tried and rejected: 81 did, but only 61 of those were right in every detail (75%
 A second read by Qwen3-VL 2B helps more. The two models gave the same table for 62 receipts. All 62 had
 the right amounts, but only 56 were right in every detail (90%, interval 80% to 96%). That is still too
 few to skip review.
+
+On 96 test receipts read once at the end, the 4B model found 88.2% of the rows and read 66.7% of the
+tables right in every detail (interval 56.8% to 75.3%).
 
 The review screen still shows whether the rows add up while they are edited. Rows can be corrected, added
 and removed.
