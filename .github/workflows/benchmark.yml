@@ -61,6 +61,7 @@ jobs:
     timeout-minutes: 180
     strategy:
       fail-fast: false
+      max-parallel: 14  # A free account runs 20 jobs at once; leave room for tests and the demo.
       matrix:
         model: ${{ fromJSON(inputs.models) }}
         part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
