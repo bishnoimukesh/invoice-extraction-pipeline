@@ -3,10 +3,10 @@
 Reads invoices and returns structured data. The goal is to approve a field automatically only
 when its measured chance of being correct is high enough, and to send the rest to a person.
 
-**Status: step 1 of 6.** The accuracy and cost benchmark works. The job pipeline, confidence
-scoring and review screen are not built yet. No Claude results have been measured yet.
+**Status: step 2 of 6.** The benchmark and the job pipeline work. Confidence scoring and the
+review screen are not built yet.
 
-## Try it
+## Benchmark
 
 Needs Python 3.11 or later and [uv](https://docs.astral.sh/uv/).
 
@@ -60,6 +60,31 @@ Generated invoices are clean and have only three layouts. The rules were written
 so this checks that the benchmark works; it is not evidence about real invoices. The rules fail
 on the third layout, which uses unfamiliar labels.
 
+## Pipeline
+
+With [Docker](https://docs.docker.com/get-started/get-docker/):
+
+```bash
+docker compose up --build
+```
+
+Open http://127.0.0.1:8000 and upload invoices. API documentation is at `/docs`. There is no login
+yet, so it listens on this computer only. By default it uses the free rules, which read only PDFs
+that contain text.
+
+How it survives crashes:
+
+- A document and its job are saved in one transaction, after the file is safely on disk.
+- A worker holds a job through a lease that it keeps renewing. If the worker dies, the lease runs
+  out and another worker takes over.
+- Each claim gets a new token, and only the current token can save a result. The model may be
+  called twice after a crash, but one result is saved.
+- An invoice that stops every worker is given up after four attempts.
+- Every attempt is kept with its outcome and cost.
+
+[One test](tests/test_flow.py) kills real worker processes five times while they are working and
+checks that all 24 documents finish with exactly one result each.
+
 ## Design choices
 
 - **Failures count as errors.** An unreadable invoice is wrong on every labelled field.
@@ -79,3 +104,6 @@ on the third layout, which uses unfamiliar labels.
 uv run ruff check .
 uv run pytest
 ```
+
+The database tests are skipped unless `TEST_DATABASE_URL` points to an empty Postgres database
+whose name ends in `_test`. Its tables are dropped.
