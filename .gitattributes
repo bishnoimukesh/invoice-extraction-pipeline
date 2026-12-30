@@ -1,2 +1,3 @@
 demo/** -text
 src/invoiceflow/* text eol=lf
+demo/lib/** linguist-vendored
