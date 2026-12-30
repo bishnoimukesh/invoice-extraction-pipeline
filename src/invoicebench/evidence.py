@@ -21,10 +21,15 @@ KEYWORDS = {
     "buyer_name": r"bill.?to|buyer|customer|sold.?to|invoice to",
     "currency": r"[$€£₹]|\b(usd|eur|gbp|inr)\b",
     "subtotal": r"sub.?total|\bnet\b|before tax",
-    "tax": r"\btax\b(?! invoice)|\bvat\b|\bgst\b",
+    "tax": r"\btax\b(?! invoice)|\bvat\b|\bgst\b|\bppn\b|\bpb1\b|\bpajak\b",
     "total": r"(?<!sub)(?<!sub.)\btotal\b|amount.due|balance.due",
 }
 KEYWORDS = {field: re.compile(pattern, re.IGNORECASE) for field, pattern in KEYWORDS.items()}
+# Amounts that are easily taken for the tax or the total. The words in Indonesian are from CORD.
+OTHER_AMOUNTS = re.compile(
+    r"service|\bsvc\b|disc|rounding|\bcash\b|\btunai\b|change|kembali|\bcard\b|debit|tender|paid",
+    re.IGNORECASE,
+)
 # 12.50, 1,234.50 and 60.000 (sixty thousand). Plain 91000 is only matched against a known value,
 # because house numbers and codes look the same.
 AMOUNT = re.compile(
@@ -36,7 +41,7 @@ DATE = re.compile(
 )
 FACTS = (
     "found", "quote_on_page", "quote_gives_value", "value_on_page", "clear_print",
-    "label_nearby", "single_candidate", "sums_agree", "second_read_agrees",
+    "label_nearby", "no_other_label", "single_candidate", "sums_agree", "second_read_agrees",
 )
 
 
@@ -99,6 +104,16 @@ def _near(line: Line, lines: list[Line], pattern: re.Pattern) -> bool:
     return False
 
 
+def _beside(line: Line, lines: list[Line], pattern: re.Pattern) -> bool:
+    """Is there a matching label on the same line or to its left?"""
+    left, top, _, bottom = line.box
+    return any(
+        o.page == line.page and pattern.search(o.text) and o.box[0] <= left
+        and abs(o.box[1] + o.box[3] - top - bottom) < bottom - top
+        for o in lines
+    )
+
+
 def sums_agree(values: dict[str, str | None]) -> float:
     amounts = [canonical("money", values.get(f)) for f in ("subtotal", "tax", "total")]
     if not all(isinstance(a, Decimal) for a in amounts):
@@ -132,6 +147,8 @@ def facts(
     line = locate(field, value, quote, lines)
     out["clear_print"] = line.score if line else 0.0
     out["label_nearby"] = float(line is not None and _near(line, lines, KEYWORDS[field]))
+    if kind == "money" and line is not None:
+        out["no_other_label"] = float(not _beside(line, lines, OTHER_AMOUNTS))
     if found := candidates(kind, page):
         out["single_candidate"] = 1 / len(found)
     if field in ("subtotal", "tax", "total"):

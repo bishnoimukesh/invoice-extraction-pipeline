@@ -122,3 +122,23 @@ def test_ocr_reads_clean_and_degraded_pages(tmp_path):
             found = locate("vendor_name", doc.labels["vendor_name"], None, lines)
             assert found and found.box[1] < 0.15
             assert all(0 <= v <= 1.01 for v in found.box)
+
+
+def test_folds_keep_layouts_apart_and_use_every_example_once():
+    examples = [Example(str(i), f"g{i % 7}", "total", {}, True) for i in range(40)]
+    parts = calibrate.folds(examples)
+    assert sorted(e.document for _, held in parts for e in held) == sorted(map(str, range(40)))
+    assert all(not {e.group for e in a} & {e.group for e in b} for a, b in parts)
+
+
+def test_curve_treats_equal_scores_as_one_step():
+    assert calibrate.curve([(0.9, True), (0.5, True), (0.5, False)]) == [(1 / 3, 1.0), (1.0, 2 / 3)]
+
+
+def test_an_amount_beside_a_service_charge_is_not_trusted_as_tax():
+    lines = [
+        line("Service", 0.50, 0.1), line("21,000", 0.50, 0.7),
+        line("Tax", 0.54, 0.1), line("30,000", 0.54, 0.7),
+    ]
+    assert facts("tax", {"tax": "21,000"}, {}, lines)["no_other_label"] == 0.0
+    assert facts("tax", {"tax": "30,000"}, {}, lines)["no_other_label"] == 1.0

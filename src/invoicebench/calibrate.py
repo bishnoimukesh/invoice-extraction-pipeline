@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
 
-from . import dataset, ocr, pages
+from . import chart, dataset, ocr, pages
 from .confidence import (
     ConfidenceModel,
     Example,
@@ -18,6 +18,16 @@ from .confidence import (
 )
 from .evidence import FACTS, facts
 from .score import wilson
+
+
+def _only(*keep: str) -> tuple[str, ...]:
+    return tuple(name for name in FACTS if name not in keep)
+
+
+BASELINES = {  # Each is a list of the facts to leave out.
+    "Second read only": _only("second_read_agrees"),
+    "Text match only": _only("found", "quote_on_page", "value_on_page"),
+}
 
 
 def load_results(folder: Path, stem: str) -> dict[str, dict]:
@@ -65,12 +75,14 @@ def load_examples(path: Path) -> list[Example]:
     return [Example(**json.loads(x)) for x in path.read_text(encoding="utf-8").splitlines()]
 
 
-def split(examples: list[Example]) -> tuple[list[Example], list[Example]]:
-    """Alternate whole layouts between training and choosing the threshold."""
+def folds(examples: list[Example], count: int = 5) -> list[tuple[list[Example], list[Example]]]:
+    """Split into training and held-out parts, keeping each layout on one side."""
     groups = sorted({e.group for e in examples})
-    chosen = set(groups[::2])
-    training = [e for e in examples if e.group in chosen]
-    return training, [e for e in examples if e.group not in chosen]
+    parts = [set(groups[i::count]) for i in range(min(count, len(groups)))]
+    return [
+        ([e for e in examples if e.group not in part], [e for e in examples if e.group in part])
+        for part in parts
+    ]
 
 
 def scored(model: ConfidenceModel, examples: list[Example]) -> list[tuple[float, bool]]:
@@ -78,10 +90,25 @@ def scored(model: ConfidenceModel, examples: list[Example]) -> list[tuple[float,
 
 
 def fit(examples: list[Example], target: float, without: tuple[str, ...] = ()) -> ConfidenceModel:
-    training, held = split(examples)
-    model = train(training, without)
-    model.threshold = choose_threshold(scored(model, held), target)
+    """Choose the threshold from scores given to unseen layouts, then train on everything."""
+    unseen = [
+        point for training, held in folds(examples)
+        for point in scored(train(training, without), held)
+    ]
+    model = train(examples, without)
+    model.threshold = choose_threshold(unseen, target)
     return model
+
+
+def curve(points: list[tuple[float, bool]]) -> list[tuple[float, float]]:
+    """Share approved and accuracy of the approved, from the strictest threshold to none."""
+    ordered = sorted(points, key=lambda p: -p[0])
+    out, right = [], 0
+    for i, (score, correct) in enumerate(ordered, 1):
+        right += correct
+        if i == len(ordered) or ordered[i][0] < score:
+            out.append((i / len(ordered), right / i))
+    return out
 
 
 def evaluate(model: ConfidenceModel, examples: list[Example]) -> dict:
@@ -106,19 +133,24 @@ def evaluate(model: ConfidenceModel, examples: list[Example]) -> dict:
 
 def compare(dev: list[Example], test: list[Example], target: float) -> dict[str, dict]:
     """The full model, simple alternatives, and the full model without each fact in turn."""
-    everything = tuple(FACTS)
-
-    def only(*keep: str) -> tuple[str, ...]:
-        return tuple(name for name in everything if name not in keep)
-
     variants = {
-        "All evidence": (),
-        "Field type only": everything,
-        "Second read only": only("second_read_agrees"),
-        "Text match only": only("found", "quote_on_page", "value_on_page"),
-        **{f"Without {name}": (name,) for name in everything},
+        "All evidence": (), "Field type only": tuple(FACTS), **BASELINES,
+        **{f"Without {name}": (name,) for name in FACTS},
     }
     return {name: evaluate(fit(dev, target, skip), test) for name, skip in variants.items()}
+
+
+def draw(
+    dev: list[Example], test: list[Example], target: float, goal: float, title: str
+) -> str:
+    models = {"All evidence": fit(dev, target)}
+    models |= {name: train(dev, skip) for name, skip in BASELINES.items()}
+    result = evaluate(models["All evidence"], test)
+    chosen = None
+    if result["approved_fields"]:
+        chosen = (result["approved"], result["approved_accuracy"])
+    curves = {name: curve(scored(model, test)) for name, model in models.items()}
+    return chart.tradeoff(curves, goal, title, chosen)
 
 
 def table(results: dict[str, dict]) -> str:

@@ -86,6 +86,8 @@ def main(argv: list[str] | None = None) -> int:
     learn.add_argument("dev", type=Path)
     learn.add_argument("test", type=Path)
     learn.add_argument("--target", type=float, default=0.99)
+    learn.add_argument("--chart", type=Path, help="also draw the trade-off as an SVG")
+    learn.add_argument("--goal", type=float, default=0.99, help="line drawn on the chart")
     learn.add_argument("--extractor", required=True, help="the model these results came from")
     learn.add_argument("--second", help="the model used as the second read")
     learn.add_argument("--out", type=Path, required=True)
@@ -138,6 +140,10 @@ def main(argv: list[str] | None = None) -> int:
         model.save(args.out)
         print(f"Threshold: {model.threshold}\n")
         print(calibrate.table(calibrate.compare(dev, test, args.target)))
+        if args.chart:
+            title = "Automating more fields costs accuracy"
+            svg = calibrate.draw(dev, test, args.target, args.goal, title)
+            args.chart.write_text(svg, encoding="utf-8")
         return 0
     if args.command == "report":
         print(report(merge(args.folder)))
