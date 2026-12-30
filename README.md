@@ -19,6 +19,17 @@ uv run invoicebench run data/generated --max-cost 1 --out runs/claude \
   --models rules claude-haiku-5-5 claude-sonnet-5-6 claude-opus-5-6
 ```
 
+On Windows, in PowerShell:
+
+```powershell
+uv sync
+uv run invoicebench generate data/generated --count 150
+uv run invoicebench run data/generated
+$env:ANTHROPIC_API_KEY = "..."
+uv run invoicebench run data/generated --max-cost 1 --out runs/claude `
+  --models rules claude-haiku-5-5 claude-sonnet-5-6 claude-opus-5-6
+```
+
 ### Public invoices
 
 [FATURA](https://zenodo.org/records/8261508) has 10,000 generated invoices in 50 layouts
@@ -28,6 +39,8 @@ uv run invoicebench run data/generated --max-cost 1 --out runs/claude \
 uv run invoicebench import-fatura path/to/invoices_dataset_final data/fatura-dev
 uv run invoicebench import-fatura path/to/invoices_dataset_final data/fatura-heldout --held-out
 ```
+
+The two import commands are the same in PowerShell.
 
 Tune only on the 40 development layouts. The other ten are kept for final tests.
 
