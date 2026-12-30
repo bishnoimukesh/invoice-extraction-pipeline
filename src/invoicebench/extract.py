@@ -9,9 +9,9 @@ from typing import Protocol
 
 import anthropic
 import httpx2
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
-from . import pages
+from . import items, pages
 from .schema import FIELD_KINDS, InvoiceHeader
 
 # USD per million tokens (input, output) for prompts up to 100K tokens. Checked 2026-12-30:
@@ -165,33 +165,57 @@ class OpenModelExtractor:
             raise ModelUnavailable(f"model server returned {reply.status_code}: {reply.text[:300]}")
         return reply.json()
 
-    def __call__(self, path: Path) -> Extraction:
+    def _send(self, path: Path, system: str, request: str, schema: type[BaseModel], most: int):
+        """Return the raw reply and the seconds it took."""
         content = []
         for page in pages.render(path):
             page.thumbnail((self.max_edge, self.max_edge))
             data = pages.to_block(page)["source"]["data"]
             url = f"data:image/png;base64,{data}"
             content.append({"type": "image_url", "image_url": {"url": url}})
-        content.append({"type": "text", "text": "Extract the header fields of this invoice."})
+        content.append({"type": "text", "text": request})
         started = time.perf_counter()
         reply = self._ask({
             "model": self.model,
             "temperature": 0,
-            "max_tokens": 1500,
+            "max_tokens": most,
             "reasoning_effort": "none",
             "messages": [
-                {"role": "system", "content": SYSTEM}, {"role": "user", "content": content},
+                {"role": "system", "content": system}, {"role": "user", "content": content},
             ],
             "response_format": {
                 "type": "json_schema",
                 "json_schema": {
-                    "name": "invoice", "strict": True, "schema": InvoiceHeader.model_json_schema(),
+                    "name": "invoice", "strict": True, "schema": schema.model_json_schema(),
                 },
             },
         })
+        return reply, time.perf_counter() - started
+
+    def items(self, path: Path) -> tuple[list[dict] | None, str | None, float]:
+        """The item table, or an error, and the seconds it took."""
+        try:
+            reply, seconds = self._send(
+                path, items.SYSTEM, "Extract the item table.", items.LineItems, 4000
+            )
+        except (ValueError, OSError) as e:
+            return None, f"{type(e).__name__}: {e}", 0.0
+        choice = reply["choices"][0]
+        if choice.get("finish_reason") != "stop":
+            return None, f"stopped: {choice.get('finish_reason')}", seconds
+        try:
+            table = items.LineItems.model_validate_json(choice["message"].get("content") or "")
+        except ValidationError:
+            return None, "reply did not match the schema", seconds
+        return [item.model_dump() for item in table.items], None, seconds
+
+    def __call__(self, path: Path) -> Extraction:
+        reply, seconds = self._send(
+            path, SYSTEM, "Extract the header fields of this invoice.", InvoiceHeader, 1500
+        )
         usage = reply.get("usage") or {}
         result = Extraction(
-            values=None, seconds=time.perf_counter() - started,
+            values=None, seconds=seconds,
             input_tokens=usage.get("prompt_tokens", 0),
             output_tokens=usage.get("completion_tokens", 0),
         )

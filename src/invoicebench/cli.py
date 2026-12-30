@@ -6,7 +6,7 @@ from pathlib import Path
 
 import anthropic
 
-from . import calibrate, cord, dataset, degrade, fatura, gate, generate
+from . import calibrate, cord, dataset, degrade, fatura, gate, generate, items
 from .extract import ModelUnavailable, build
 from .run import Budget, run
 from .schema import FIELD_KINDS
@@ -36,7 +36,7 @@ def report(results: dict[str, dict]) -> str:
     return "\n".join(lines)
 
 
-def merge(folder: Path) -> dict[str, dict]:
+def merge(folder: Path) -> dict[str, list[dict]]:
     """Combine result files with the same name from any subfolder, such as parallel parts."""
     rows: dict[str, dict[str, dict]] = {}
     for path in sorted(folder.rglob("*.jsonl")):
@@ -47,7 +47,7 @@ def merge(folder: Path) -> dict[str, dict]:
             rows[path.stem][row["id"]] = row
     if len({frozenset(r) for r in rows.values()}) > 1:
         print("WARNING: the models were not measured on the same invoices.", file=sys.stderr)
-    return {name: summarise(r.values()) for name, r in rows.items()}
+    return {name: list(r.values()) for name, r in rows.items()}
 
 
 def part(text: str) -> tuple[int, int]:
@@ -95,6 +95,8 @@ def main(argv: list[str] | None = None) -> int:
     bench.add_argument("root", type=Path)
     bench.add_argument("--models", nargs="+", default=["rules"],
                        help="rules, open/<model>, or a Claude model")
+    bench.add_argument("--what", choices=["header", "items"], default="header",
+                       help="read the header fields or the item table (open models only)")
     bench.add_argument("--limit", type=int, help="use only the first N invoices")
     bench.add_argument("--part", type=part, default=(1, 1), help="run a share, such as 2/4")
     bench.add_argument("--workers", type=int, default=4, help="invoices read at the same time")
@@ -159,7 +161,13 @@ def main(argv: list[str] | None = None) -> int:
         print(message)
         return 0 if good else 1
     if args.command == "report":
-        print(report(merge(args.folder)))
+        merged = merge(args.folder)
+        tables = {name: rows for name, rows in merged.items() if name.endswith("-items")}
+        headers = {n: summarise(rows) for n, rows in merged.items() if n not in tables}
+        if headers:
+            print(report(headers))
+        if tables:
+            print(items.report(tables))
         return 0
 
     index, count = args.part
@@ -168,6 +176,19 @@ def main(argv: list[str] | None = None) -> int:
         extractors = [build(name, args.effort) for name in args.models]
     except ValueError as e:
         parser.error(str(e))
+    if args.what == "items":
+        if not all(hasattr(e, "items") for e in extractors):
+            parser.error("only open/<model> can read items")
+        rows = {}
+        try:
+            for e in extractors:
+                stem = re.sub(r"[^\w.-]+", "_", e.name) + "-items"
+                rows[stem] = items.run(e, docs, args.out / f"{stem}.jsonl", args.workers)
+        except ModelUnavailable as e:
+            print(f"Stopped: {e}", file=sys.stderr)
+            return 1
+        print(items.report(rows))
+        return 0
     budget, results, skipped = Budget(args.max_cost), {}, 0
     try:
         for extractor in extractors:
