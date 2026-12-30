@@ -68,11 +68,11 @@ class Judge:
         return Verdict(fields, status, reason, table)
 
     def _table(self, first: Extraction, lines: list[ocr.Line]) -> dict | None:
-        """Line items have no score. They are trusted only when they add up to the subtotal."""
+        """Line items always go to a person. Adding up to the subtotal is not proof enough: on 81
+        receipts where they did, only 61 tables were right in every detail."""
         if first.items is None and first.items_error is None:
             return None
         rows = items.standard(first.items or [])
         for row, line in zip(rows, items.places(rows, lines), strict=True):
             row["place"] = {"page": line.page, "box": line.box} if line else None
-        trusted = self.model is not None and items.adds_up(rows, first.values)
-        return {"rows": rows, "trusted": trusted, "error": first.items_error}
+        return {"rows": rows, "trusted": False, "error": first.items_error}

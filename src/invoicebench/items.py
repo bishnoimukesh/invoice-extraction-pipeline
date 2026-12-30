@@ -50,15 +50,27 @@ def quantity(raw: str | None) -> str | None:
     return None if value is None else f"{value.normalize():f}"
 
 
+# "2 Tea" and "2x Tea". The number must be followed by a word.
+COUNT = re.compile(r"\s*[xX]?\s*(\d+)\s*[xX]?\s+(?=\S*[^\W\d_])")
+
+
 def standard(rows: list[dict]) -> list[dict]:
-    """Numbers in standard form where they can be understood, otherwise as they were read."""
+    """Numbers in standard form where they can be understood, otherwise as they were read.
+
+    A quantity that is repeated in front of the name is removed from the name.
+    """
+    def name(row: dict) -> str:
+        count = COUNT.match(row["description"])
+        repeated = count and count.group(1) == quantity(row["quantity"])
+        return row["description"][count.end():] if repeated else row["description"]
+
     def amount(raw: str | None) -> str | None:
         value = money(raw) if raw else None
         return raw if value is None else str(value)
 
     return [
         {
-            "description": row["description"],
+            "description": name(row),
             "quantity": quantity(row["quantity"]) or row["quantity"],
             "unit_price": amount(row["unit_price"]), "amount": amount(row["amount"]),
         }

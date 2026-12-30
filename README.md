@@ -171,10 +171,14 @@ LINE_ITEMS=1
 ### Line items
 
 With `LINE_ITEMS=1` the model reads the item table in a second request, so a long table cannot spoil
-the other fields. The rows have no confidence score. They are trusted only when they add up to the
-printed subtotal, or to the total when there is no subtotal. Otherwise a person checks them.
+the other fields. A person always checks the rows, so no invoice skips review while line items are on.
 
-The review screen shows whether the rows add up while they are edited. Rows can be corrected, added
+On 98 development receipts, Qwen3-VL 4B found 88.3% of the rows and read 70.4% of the tables right in
+every detail (95% interval 60.7% to 78.5%). Trusting tables that add up to the printed subtotal was
+tried and rejected: 81 did, but only 61 of those were right in every detail (75%, interval 65% to
+83%). Wrong names and quantities, and extra rows without a price, do not change the sum.
+
+The review screen still shows whether the rows add up while they are edited. Rows can be corrected, added
 and removed.
 
 ### Review
@@ -220,12 +224,13 @@ checks that all 24 documents finish with exactly one result each.
 `invoiceflow labels FOLDER` saves reviews as labelled data for the benchmark. It skips values that
 were trusted and left alone, because nobody confirmed them.
 
-The [accuracy check](.github/workflows/accuracy.yml) reads 16 invoices with a free model on every
+The [accuracy check](.github/workflows/accuracy.yml) reads 32 invoices with a free model on every
 pull request that changes the extraction. It fails when more fields break than are fixed. An
 unchanged version [passed](https://github.com/bishnoimukesh/invoice-extraction-pipeline/actions/runs/52837583387),
 and a deliberately broken prompt
 [was stopped](https://github.com/bishnoimukesh/invoice-extraction-pipeline/actions/runs/52837586071).
-The margin is small: repeated runs differ by a few fields, so it catches clear damage, not small losses.
+The baseline comes from two identical runs, and the 3 of 288 fields that differed between them are
+not compared. It allows a net loss of 8 fields, so it catches clear damage, not small losses.
 
 ## Design choices
 

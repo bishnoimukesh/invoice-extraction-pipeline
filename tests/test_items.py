@@ -75,3 +75,10 @@ def test_repeated_products_point_to_different_lines():
     found = items.places([item(n, "1") for n in ("Ice tea", "Ice tea", "Rice", "Soup")], lines)
     assert [line and line.text for line in found[2:]] == ["Rice", None]
     assert {line.text for line in found[:2]} == {"1 ICE TEA 18.000", "ICE TEA"}
+
+
+def test_a_repeated_quantity_leaves_the_name():
+    rows = [item("2 Tea", "1.120,00", "2x"), item("7 Up", "5", "1"), item("2 500", "x", "2")]
+    assert [(r["description"], r["quantity"], r["amount"]) for r in items.standard(rows)] == [
+        ("Tea", "2", "1120.00"), ("7 Up", "1", "5"), ("2 500", "2", "x"),
+    ]

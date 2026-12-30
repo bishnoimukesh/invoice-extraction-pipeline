@@ -242,14 +242,8 @@ def test_only_trusted_invoices_skip_review(
     assert one(conn, "SELECT sum(cost_usd) FROM attempts") == pytest.approx(0.02)
 
 
-@pytest.mark.parametrize("amounts,error,reason", [
-    (["100.00", "20"], None, "above the threshold"),
-    (["100.00"], None, "doubtful: line items"),
-    (None, "stopped: length", "doubtful: line items"),
-])
-def test_line_items_are_trusted_only_when_they_add_up(
-    conn, url, storage, tmp_path, amounts, error, reason
-):
+@pytest.mark.parametrize("amounts,error", [(["100.00", "20"], None), (None, "stopped: length")])
+def test_line_items_always_go_to_a_person(conn, url, storage, tmp_path, amounts, error):
     generate(tmp_path / "gen", 1)
     pdf = (tmp_path / "gen" / "gen-00000.pdf").read_bytes()
     queue.submit(conn, storage.save(pdf, ".pdf"), "a.pdf", ".pdf", len(pdf))
@@ -262,7 +256,7 @@ def test_line_items_are_trusted_only_when_they_add_up(
     judge = Judge(trusting(0.9), "script", "script", audit_share=0)
     drain(worker(url, storage, first, judge=judge, second=second, line_items=True), conn)
     saved = conn.execute("SELECT reason, items FROM extractions").fetchone()
-    assert reason in saved[0] and saved[1]["error"] == error
+    assert saved[0] == "doubtful: line items" and saved[1]["error"] == error
     assert len(saved[1]["rows"]) == len(amounts or [])
 
 
