@@ -68,8 +68,9 @@ def run(
         finally:
             budget.settle(reserved, result.cost_usd if result else 0.0)
         row = {
-            "id": doc.id, "group": doc.group, "labels": doc.labels, "values": result.values,
-            "quotes": result.quotes, "outcomes": score_document(doc.labels, result.values),
+            "id": doc.id, "model": extractor.name, "group": doc.group,
+            "labels": doc.labels, "values": result.values, "quotes": result.quotes,
+            "outcomes": score_document(doc.labels, result.values),
             "error": result.error, "cost_usd": result.cost_usd, "seconds": result.seconds,
             "input_tokens": result.input_tokens, "output_tokens": result.output_tokens,
         }

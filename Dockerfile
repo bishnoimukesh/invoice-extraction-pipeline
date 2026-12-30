@@ -1,5 +1,7 @@
 FROM python:3.13-slim
-RUN pip install --no-cache-dir uv
+RUN pip install --no-cache-dir uv \
+    && apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 ENV UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1 PATH="/app/.venv/bin:$PATH"
 COPY pyproject.toml uv.lock ./

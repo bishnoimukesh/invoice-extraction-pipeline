@@ -31,6 +31,9 @@ class ConfidenceModel:
     bias: float
     threshold: float | None = None  # None means nothing is trusted without a person.
     trained_on: str = ""
+    # The scores describe one extractor and one second reader, and mean nothing for others.
+    extractor: str = ""
+    second: str | None = None
 
     def score(self, field: str, facts: dict[str, float]) -> float:
         z = self.bias + self.weights.get(f"field:{field}", 0.0)

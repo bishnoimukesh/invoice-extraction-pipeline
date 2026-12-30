@@ -42,5 +42,10 @@ CREATE TABLE IF NOT EXISTS extractions (
     job_id bigint PRIMARY KEY REFERENCES jobs (id),
     method text NOT NULL,
     fields jsonb NOT NULL,
+    status text NOT NULL CHECK (status IN ('approved', 'needs_review')),
+    reason text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()
 );
+-- Databases made before review existed.
+ALTER TABLE extractions ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'needs_review';
+ALTER TABLE extractions ADD COLUMN IF NOT EXISTS reason text NOT NULL DEFAULT 'made before scoring';

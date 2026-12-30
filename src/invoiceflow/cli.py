@@ -1,13 +1,16 @@
 import argparse
 import logging
 import signal
+from pathlib import Path
 
 import uvicorn
 
+from invoicebench.confidence import ConfidenceModel
 from invoicebench.extract import build
 
 from .api import create_app
 from .config import Config
+from .judge import Judge
 from .storage import LocalStorage
 from .worker import Worker
 
@@ -29,10 +32,16 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         extractor = build(config.extractor)
+        second = build(config.second_extractor) if config.second_extractor else None
     except ValueError as e:
         parser.error(f"EXTRACTOR: {e}")
+    model = ConfidenceModel.load(Path(config.confidence_model)) if config.confidence_model else None
+    judge = Judge(model, extractor.name, second.name if second else None)
+    if judge.model is None:
+        logging.warning("No confidence model fits these extractors: a person checks every invoice.")
     worker = Worker(
-        config.database_url, LocalStorage(config.storage), extractor, config.max_daily_cost_usd
+        config.database_url, LocalStorage(config.storage), extractor, judge, second,
+        config.max_daily_cost_usd,
     )
     for name in (signal.SIGINT, signal.SIGTERM):
         signal.signal(name, lambda *_: worker.stop.set())

@@ -16,8 +16,9 @@ from .storage import LocalStorage, detect
 
 MAX_BYTES = 20 * 1024 * 1024
 SUMMARY = (
-    "SELECT d.id, d.filename, d.size_bytes, d.created_at, j.state, j.attempts, j.last_error "
-    "FROM documents d JOIN jobs j ON j.document_id = d.id "
+    "SELECT d.id, d.filename, d.size_bytes, d.created_at, j.state, j.attempts, "
+    "j.last_error, e.status AS review, e.reason FROM documents d "
+    "JOIN jobs j ON j.document_id = d.id LEFT JOIN extractions e ON e.job_id = j.id "
 )
 
 

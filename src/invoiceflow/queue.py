@@ -16,6 +16,8 @@ from psycopg.types.json import Jsonb
 
 from invoicebench.extract import Extraction
 
+from .judge import Verdict
+
 BUDGET_LOCK = 7_314_001
 
 
@@ -126,10 +128,10 @@ def _close_attempt(conn: Connection, job: Job, outcome: str, result: Extraction)
     )
 
 
-def finish(conn: Connection, job: Job, method: str, result: Extraction) -> bool:
+def finish(
+    conn: Connection, job: Job, method: str, result: Extraction, verdict: Verdict
+) -> bool:
     """Save the result and close the job in one transaction. False if the lease was lost."""
-    quotes = result.quotes or {}
-    fields = {k: {"value": v, "quote": quotes.get(k)} for k, v in result.values.items()}
     with conn.transaction():
         owned = conn.execute(
             "UPDATE jobs SET state = 'done', lease_token = NULL, lease_until = NULL, "
@@ -139,8 +141,9 @@ def finish(conn: Connection, job: Job, method: str, result: Extraction) -> bool:
         _close_attempt(conn, job, "succeeded" if owned else "lost", result)
         if owned:
             conn.execute(
-                "INSERT INTO extractions (job_id, method, fields) VALUES (%s, %s, %s)",
-                (job.id, method, Jsonb(fields)),
+                "INSERT INTO extractions (job_id, method, fields, status, reason) "
+                "VALUES (%s, %s, %s, %s, %s)",
+                (job.id, method, Jsonb(verdict.fields), verdict.status, verdict.reason),
             )
     return owned
 

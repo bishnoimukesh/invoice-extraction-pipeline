@@ -16,7 +16,7 @@
   <input id="files" type="file" multiple accept=".pdf,.png,.jpg,.jpeg"></label>
 <p id="message" role="status"></p>
 <table>
-  <thead><tr><th>File</th><th>State</th><th>Attempts</th><th>Note</th></tr></thead>
+  <thead><tr><th>File</th><th>State</th><th>Result</th><th>Note</th></tr></thead>
   <tbody id="rows"></tbody>
 </table>
 <section id="detail" aria-live="polite"></section>
@@ -40,7 +40,7 @@
         open.onclick = () => show(d.id);
         const name = el("td");
         name.append(open);
-        return row([name, el("td", d.state), el("td", d.attempts), el("td", d.last_error)]);
+        return row([name, el("td", d.state), el("td", d.review?.replace("_", " ")), el("td", d.last_error ?? d.reason)]);
       }));
     } catch { $("message").textContent = "Cannot reach the server. Trying again."; }
   }
@@ -49,7 +49,8 @@
     const d = await (await fetch(`documents/${id}`)).json();
     const table = el("table");
     for (const [name, field] of Object.entries(d.extraction?.fields ?? {}))
-      table.append(row([el("th", name.replaceAll("_", " ")), el("td", field.value ?? "not found")]));
+      table.append(row([el("th", name.replaceAll("_", " ")), el("td", field.value ?? "not found"),
+        el("td", field.confidence == null ? "check" : `${field.trusted ? "trusted" : "check"} (${(field.confidence * 100).toFixed(0)}%)`)]));
     $("detail").replaceChildren(el("h2", d.filename),
       d.extraction ? table : el("p", d.last_error ?? "No result yet."));
     $("detail").scrollIntoView({ behavior: "smooth" });

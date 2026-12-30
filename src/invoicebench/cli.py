@@ -86,6 +86,8 @@ def main(argv: list[str] | None = None) -> int:
     learn.add_argument("dev", type=Path)
     learn.add_argument("test", type=Path)
     learn.add_argument("--target", type=float, default=0.99)
+    learn.add_argument("--extractor", required=True, help="the model these results came from")
+    learn.add_argument("--second", help="the model used as the second read")
     learn.add_argument("--out", type=Path, required=True)
     bench = commands.add_parser("run", help="measure accuracy and cost for each model")
     bench.add_argument("root", type=Path)
@@ -132,6 +134,7 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(f"these layouts are in both sets: {sorted(shared)}")
         model = calibrate.fit(dev, args.target)
         model.trained_on = args.dev.name
+        model.extractor, model.second = args.extractor, args.second
         model.save(args.out)
         print(f"Threshold: {model.threshold}\n")
         print(calibrate.table(calibrate.compare(dev, test, args.target)))

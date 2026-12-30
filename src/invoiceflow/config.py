@@ -14,6 +14,8 @@ class Config:
     )
     storage: Path = field(default_factory=lambda: Path(os.environ.get("STORAGE", "data/files")))
     extractor: str = _env("EXTRACTOR", "rules")
+    second_extractor: str = _env("SECOND_EXTRACTOR", "")
+    confidence_model: str = _env("CONFIDENCE_MODEL", "")
     max_daily_cost_usd: float = field(
         default_factory=lambda: float(os.environ.get("MAX_DAILY_COST_USD", "1"))
     )

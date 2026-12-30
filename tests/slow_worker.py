@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 
 from invoicebench.extract import Extraction
+from invoiceflow.judge import Verdict
 from invoiceflow.storage import LocalStorage
 from invoiceflow.worker import Worker
 
@@ -20,6 +21,10 @@ class Slow:
         return Extraction(values={"total": path.read_bytes().decode()})
 
 
+def judge(path, first, second):
+    return Verdict({"total": {"value": first.values["total"]}}, "needs_review", "test")
+
+
 if __name__ == "__main__":
-    Worker(sys.argv[1], LocalStorage(Path(sys.argv[2])), Slow(), lease_seconds=0.6,
+    Worker(sys.argv[1], LocalStorage(Path(sys.argv[2])), Slow(), judge, lease_seconds=0.6,
            poll_seconds=0.05).run()
