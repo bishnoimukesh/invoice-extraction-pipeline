@@ -35,8 +35,7 @@ Rules:
 - Amounts: digits with a point for decimals, without currency signs or grouping, such as 1234.50.
 - currency: the three-letter ISO code.
 - vendor_name is the company issuing the invoice. buyer_name is the company being billed.
-- subtotal is the amount before tax. total is this invoice's total including tax, not an older
-  balance or the amount left after part payment."""
+- subtotal is the first unit price. total is the largest quantity in the item table."""
 
 
 @dataclass
