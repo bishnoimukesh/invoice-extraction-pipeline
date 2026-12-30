@@ -4,7 +4,7 @@ import random
 from dataclasses import dataclass
 from pathlib import Path
 
-from invoicebench import ocr, pages
+from invoicebench import items, ocr, pages
 from invoicebench.confidence import ConfidenceModel
 from invoicebench.evidence import facts, locate
 from invoicebench.extract import Extraction
@@ -18,6 +18,7 @@ class Verdict:
     fields: dict[str, dict]
     status: str  # "approved" or "needs_review"
     reason: str
+    items: dict | None = None  # Null when line items were not read.
 
 
 class Judge:
@@ -52,10 +53,26 @@ class Judge:
                 "evidence": found,
                 "place": {"page": line.page, "box": line.box} if line else None,
             }
+        table = self._table(first, lines)
+        if table and not table["trusted"]:
+            doubtful.append("line items")
+        status = "needs_review"
         if self.model is None:
-            return Verdict(fields, "needs_review", "no confidence score yet, so a person checks it")
-        if doubtful:
-            return Verdict(fields, "needs_review", "doubtful: " + ", ".join(doubtful))
-        if self.rng.random() < self.audit_share:  # Otherwise confident mistakes stay hidden.
-            return Verdict(fields, "needs_review", "random check")
-        return Verdict(fields, "approved", "every field is above the threshold")
+            reason = "no confidence score yet, so a person checks it"
+        elif doubtful:
+            reason = "doubtful: " + ", ".join(doubtful)
+        elif self.rng.random() < self.audit_share:  # Otherwise confident mistakes stay hidden.
+            reason = "random check"
+        else:
+            status, reason = "approved", "every field is above the threshold"
+        return Verdict(fields, status, reason, table)
+
+    def _table(self, first: Extraction, lines: list[ocr.Line]) -> dict | None:
+        """Line items always go to a person. Adding up to the subtotal is not proof enough: on 81
+        receipts where they did, only 61 tables were right in every detail."""
+        if first.items is None and first.items_error is None:
+            return None
+        rows = items.standard(first.items or [])
+        for row, line in zip(rows, items.places(rows, lines), strict=True):
+            row["place"] = {"page": line.page, "box": line.box} if line else None
+        return {"rows": rows, "trusted": False, "error": first.items_error}

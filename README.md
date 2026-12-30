@@ -3,8 +3,13 @@
 Reads invoices and returns structured data. The goal is to approve a field automatically only
 when its measured chance of being correct is high enough, and to send the rest to a person.
 
-**Status: in progress.** The benchmark, the job pipeline and the review screen work. Confidence
-scoring is built but not trained yet, so for now a person checks every invoice.
+**Main result: on real receipts it had never seen, the system approved 73% of the amounts by itself,
+and 99.0% of those were right** (298 amounts, 95% interval 97.1% to 99.7%). The models are free and
+open. [How this was measured](#confidence-results)
+
+![Accuracy of approved fields against the share approved](docs/confidence.svg)
+
+**Status: in progress.** Line items are still being added to the pipeline and the review screen.
 
 **[Try the review screen](https://bishnoimukesh.github.io/invoice-extraction-pipeline/demo/)** in
 your browser, with made-up invoices or your own. Files you add never leave your computer. The demo
@@ -99,9 +104,43 @@ above the threshold, and 5% of those are still sent to a person, so confident mi
 
 ## Results so far
 
+### Confidence results
+
+Qwen3-VL 4B reads the receipt and Qwen3-VL 2B reads it again. The confidence model was trained on 199
+CORD receipts. Its evidence and threshold were fixed before any result on the 196 test receipts was seen.
+
+| Test on unseen receipts | Amounts approved | Accuracy of approved (95% interval) | Receipts with no review |
+| --- | --- | --- | --- |
+| Approve everything | 100% | 89.7% | 100% |
+| Only when the second read agrees | 64.2% | 98.9% (96.7% to 99.6%) | 39.3% |
+| **All evidence** | **73.0%** | **99.0% (97.1% to 99.7%)** | **59.2%** |
+| All evidence, without possible repeats | 71.2% | 99.0% (96.6% to 99.7%) | 58.2% |
+
+What to keep in mind:
+
+- The threshold was chosen to be 95% certain of at least 95% accuracy. The test gave 99.0%, but 298
+  approved amounts are too few to promise 99%.
+- Only the subtotal, tax and total are covered, because CORD labels no other header field. The
+  confidence model never approves a field it was not trained on, so invoices still go to a person.
+- CORD has near copies of some receipts on both sides of its own split. The last row leaves out
+  all 55 test receipts that might be repeats.
+- The second read gives most of the benefit. Without it, nothing could be approved. The other
+  evidence mainly raises the number of receipts that need no review.
+- Scores are close to true chances: the calibration error is 0.039.
+
+### Reading results
+
 | Method | Data | Fields correct | Invoices fully correct |
 | --- | --- | --- | --- |
+| Qwen3-VL 4B | 196 real receipts (CORD, amounts only) | 89.7% | 80.6% |
+| Qwen3-VL 2B | 196 real receipts (CORD, amounts only) | 82.8% | 73.5% |
+| Qwen3-VL 4B | 40 generated invoices (FATURA) | about 98% | 90.0% |
+| Qwen3-VL 2B | 40 generated invoices (FATURA) | about 97% | 85.0% |
+| Qwen3.5 4B | 40 generated invoices (FATURA) | about 97% | 82.5% |
 | Regular expressions | 150 generated invoices | 87.4% | 66.7% |
+
+On a free GitHub machine without a graphics card, half of the receipts took under 58 seconds with
+the 2B model and under 95 seconds with the 4B model.
 
 Generated invoices are clean and have only three layouts. The rules were written alongside them,
 so this checks that the benchmark works; it is not evidence about real invoices. The rules fail
@@ -119,6 +158,29 @@ Open http://127.0.0.1:8000 and upload invoices. API documentation is at `/docs`.
 yet, so it listens on this computer only. By default it uses the free rules, which read only PDFs
 that contain text.
 
+To use free models from [Ollama](https://ollama.com) on the same computer, put this in a file named
+`.env` next to `compose.yaml`, then start it again:
+
+```bash
+EXTRACTOR=open/qwen3-vl:4b-instruct
+SECOND_EXTRACTOR=open/qwen3-vl:2b-instruct
+CONFIDENCE_MODEL=models/cord-confidence.json
+LINE_ITEMS=1
+```
+
+### Line items
+
+With `LINE_ITEMS=1` the model reads the item table in a second request, so a long table cannot spoil
+the other fields. A person always checks the rows, so no invoice skips review while line items are on.
+
+On 98 development receipts, Qwen3-VL 4B found 88.3% of the rows and read 70.4% of the tables right in
+every detail (95% interval 60.7% to 78.5%). Trusting tables that add up to the printed subtotal was
+tried and rejected: 81 did, but only 61 of those were right in every detail (75%, interval 65% to
+83%). Wrong names and quantities, and extra rows without a price, do not change the sum.
+
+The review screen still shows whether the rows add up while they are edited. Rows can be corrected, added
+and removed.
+
 ### Review
 
 Moving between values marks where each one was read on the page. Doubtful values must be confirmed
@@ -133,7 +195,7 @@ one at a time before the invoice can be saved.
 
 Every review is kept beside the machine's own result, which is never changed. If two people open
 the same invoice, the second one to save is told, and nothing is overwritten. Finished invoices can
-be downloaded as CSV or JSON.
+be downloaded as CSV or JSON. Line items have a CSV file of their own.
 
 The public demo in [`demo/`](demo) is the same screen without a server. It uses [PDF.js](https://mozilla.github.io/pdf.js/) 6.5.438
 and [Tesseract.js](https://github.com/naptha/tesseract.js) 7.0.0, both Apache 2.0, from `demo/lib`. After
@@ -156,6 +218,19 @@ uv run invoiceflow demo data/generated/gen-0000[0-5].pdf --out demo
 
 [One test](tests/test_flow.py) kills real worker processes five times while they are working and
 checks that all 24 documents finish with exactly one result each.
+
+## Learning from corrections
+
+`invoiceflow labels FOLDER` saves reviews as labelled data for the benchmark. It skips values that
+were trusted and left alone, because nobody confirmed them.
+
+The [accuracy check](.github/workflows/accuracy.yml) reads 32 invoices with a free model on every
+pull request that changes the extraction. It fails when more fields break than are fixed. An
+unchanged version [passed](https://github.com/bishnoimukesh/invoice-extraction-pipeline/actions/runs/52837583387),
+and a deliberately broken prompt
+[was stopped](https://github.com/bishnoimukesh/invoice-extraction-pipeline/actions/runs/52837586071).
+The baseline comes from two identical runs, and the 3 of 288 fields that differed between them are
+not compared. It allows a net loss of 8 fields, so it catches clear damage, not small losses.
 
 ## Design choices
 

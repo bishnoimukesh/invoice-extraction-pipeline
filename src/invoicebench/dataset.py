@@ -18,6 +18,7 @@ class Document:
     path: Path
     group: str
     labels: dict[str, str | None]
+    items: list[dict] | None = None  # Rows of the item table, when they are labelled.
 
 
 def load(root: Path) -> list[Document]:
@@ -27,7 +28,8 @@ def load(root: Path) -> list[Document]:
         unknown = set(row["labels"]) - set(FIELD_KINDS)
         if unknown:
             raise ValueError(f"{row['id']}: unknown fields {sorted(unknown)}")
-        docs.append(Document(row["id"], root / row["file"], row["group"], row["labels"]))
+        docs.append(Document(row["id"], root / row["file"], row["group"], row["labels"],
+                             row.get("items")))
     if len({d.id for d in docs}) != len(docs):
         raise ValueError("duplicate document ids")
     return docs

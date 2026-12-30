@@ -6,8 +6,13 @@ x-app: &app
     DATABASE_URL: postgresql://invoices:invoices@db:5432/invoices
     STORAGE: /files
     EXTRACTOR: ${EXTRACTOR:-rules}
+    SECOND_EXTRACTOR: ${SECOND_EXTRACTOR:-}
+    CONFIDENCE_MODEL: ${CONFIDENCE_MODEL:-}
+    LINE_ITEMS: ${LINE_ITEMS:-}
+    OPEN_MODEL_URL: ${OPEN_MODEL_URL:-http://host.docker.internal:11434/v1/}
     MAX_DAILY_COST_USD: ${MAX_DAILY_COST_USD:-1}
     ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  extra_hosts: ["host.docker.internal:host-gateway"]  # Reaches Ollama on this computer.
   volumes: ["files:/files"]
 
 services:

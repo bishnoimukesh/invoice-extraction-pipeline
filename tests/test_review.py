@@ -34,20 +34,20 @@ def finished(conn, client, tmp_path):
     """Upload an invoice and save a machine result for it."""
     generate(tmp_path / "gen", 3)
 
-    def make(i, status="needs_review"):
+    def make(i, status="needs_review", items=None):
         pdf = (tmp_path / "gen" / f"gen-{i:05d}.pdf").read_bytes()
         document = client.post("/documents", files={"file": (f"{i}.pdf", pdf)}).json()["id"]
         fields = {name: {"value": value} for name, value in MACHINE.items()}
         job = queue.claim(conn, "m", 60)
         result = Extraction(values=MACHINE)
-        assert queue.finish(conn, job, "m", result, Verdict(fields, status, "test"))
+        assert queue.finish(conn, job, "m", result, Verdict(fields, status, "test", items))
         return document
 
     return make
 
 
-def send(client, document, values=RIGHT, last_review=None):
-    body = {"values": values, "last_review": last_review, "seconds": 12.5}
+def send(client, document, values=RIGHT, last_review=None, **more):
+    body = {"values": values, "last_review": last_review, "seconds": 12.5, **more}
     return client.post(f"/documents/{document}/review", json=body)
 
 
@@ -113,6 +113,41 @@ def test_reviews_become_labels_but_trusted_values_do_not(conn, client, finished,
     assert doc.labels["currency"] == "USD" and doc.labels["total"] == "1120.00"
     assert "tax" not in doc.labels  # Trusted and not changed, so nobody confirmed it.
     assert counts == {"documents": 1, "labels": 8, "corrections": 3}
+
+
+TEA = {"description": "=Tea", "quantity": "2", "unit_price": "5.00", "amount": "10.00"}
+TABLE = {"rows": [{**TEA, "place": None}], "trusted": True, "error": None}
+
+
+def test_line_items_are_reviewed_and_exported(client, finished):
+    approved, document = finished(0, "approved", TABLE), finished(1, items=TABLE)
+    assert send(client, document).json()["detail"]["fields"].keys() == {"items"}
+    bad = [{"amount": "x"}, {}, {**TEA, "quantity": "some"}]
+    assert send(client, document, {**RIGHT, "tax": "x"}, items=bad).json()["detail"][
+        "fields"].keys() == {"tax", "items.0.description", "items.0.amount", "items.2.quantity"}
+    rice = {"description": "Rice", "quantity": "1 x", "amount": "1.120,00"}
+    assert send(client, document, items=[TEA, {}, rice]).status_code == 201
+    fixed = {"description": "Rice", "quantity": "1", "unit_price": None, "amount": "1120.00"}
+    detail = client.get(f"/documents/{document}").json()
+    assert detail["last_review"]["items"] == [TEA, fixed]
+    assert detail["last_review"]["changed"] == ["due_date", "total", "items"]
+    assert detail["extraction"]["items"] == TABLE
+    assert [row["items"] for row in client.get("/export").json()] == [[TEA], [TEA, fixed]]
+    table = client.get("/export?format=csv&what=items").text
+    rows = list(csv.DictReader(io.StringIO(table)))
+    assert [(r["id"], r["description"]) for r in rows] == [
+        (approved, "'=Tea"), (document, "'=Tea"), (document, "Rice"),
+    ]
+
+
+def test_only_checked_line_items_become_labels(conn, client, finished, storage, tmp_path):
+    trusted, doubtful = finished(0, items=TABLE), finished(1, items={**TABLE, "trusted": False})
+    for document in (trusted, doubtful):
+        assert send(client, document, items=[TEA]).status_code == 201
+    labels.export(conn, storage, tmp_path / "out")
+    assert {d.id: d.items for d in dataset.load(tmp_path / "out")} == {
+        trusted: None, doubtful: [TEA],
+    }
 
 
 def test_page_images(client, finished):

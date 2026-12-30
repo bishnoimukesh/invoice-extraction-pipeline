@@ -48,8 +48,8 @@ export function date(raw) {
   return null;
 }
 
-/** Put a person's values in standard form, or say what is wrong with them. */
-export function clean(values) {
+/** Put a person's values and line items in standard form, or say what is wrong with them. */
+export function clean(values, rows = []) {
   const problems = {}, out = {};
   for (const [name, kind] of Object.entries(FIELDS)) {
     const raw = (values[name] ?? "").trim();
@@ -60,7 +60,20 @@ export function clean(values) {
     else if (kind === "date" && !(out[name] = date(raw))) problems[name] = "Enter a date as YYYY-MM-DD.";
     else if (kind === "currency" && !/^[A-Z]{3}$/.test(out[name] = SYMBOLS[raw] ?? raw.toUpperCase())) problems[name] = "Enter a three-letter code, such as EUR.";
   }
-  return { values: out, problems };
+  const items = [];
+  rows.forEach((row, n) => {
+    const item = Object.fromEntries(["description", "quantity", "unit_price", "amount"].map(k => [k, (row[k] ?? "").trim() || null]));
+    if (!Object.values(item).some(Boolean)) return;
+    if (!item.description) problems[`items.${n}.description`] = "Enter a description.";
+    else if (item.description.length > 300) problems[`items.${n}.description`] = "Use at most 300 characters.";
+    for (const name of ["quantity", "unit_price", "amount"]) {
+      if (item[name] && (item[name] = money(item[name])) === null) {
+        problems[`items.${n}.${name}`] = name === "quantity" ? "Enter a number, such as 2." : "Enter an amount, such as 1234.50.";
+      }
+    }
+    items.push(item);
+  });
+  return { values: out, items, problems };
 }
 
 const VALUE = {
@@ -143,6 +156,47 @@ export function pickFields(pieces) {
       place: f ? { page: f.at.page, box: f.at.box } : null,
     }];
   }));
+}
+
+const COLUMNS = {
+  description: /^(?:item )?(?:description|items?|products?|services?|particulars|details)\b/i,
+  quantity: /^(?:qty|quantity|units|hours|hrs)\b/i,
+  unit_price: /^(?:unit (?:price|cost)|price|rate|cost)\b/i,
+  amount: /^(?:(?:line |net )?(?:amount|total)|price)\b/i,
+};
+const SUMMARY = [...LABELS.subtotal, ...LABELS.tax, ...LABELS.total];
+
+/** Read the item table: the rows between its heading and the first total. */
+export function pickItems(pieces) {
+  const beside = (a, b) => a.page === b.page && Math.abs(middle(a) - middle(b)) < height(a) * 0.7;
+  for (const first of pieces.filter(p => COLUMNS.description.test(p.text))) {
+    const heading = pieces.filter(p => beside(first, p) && p.box[0] >= first.box[0]).sort((a, b) => b.box[0] - a.box[0]);
+    const amount = heading.find(p => COLUMNS.amount.test(p.text));
+    if (!amount || amount === first) continue;
+    const columns = { description: first, amount };
+    for (const name of ["quantity", "unit_price"]) {
+      columns[name] = heading.find(p => p !== amount && p !== first && COLUMNS[name].test(p.text));
+    }
+    const below = pieces.filter(p => p.page === first.page && middle(p) > first.box[3]);
+    const end = Math.min(...below.filter(p => SUMMARY.some(s => s.test(p.text)) && p.box[2] > amount.box[0]).map(middle), 1);
+    const left = below.filter(p => middle(p) < end - 0.003).sort((a, b) => middle(a) - middle(b));
+    const rows = [];
+    while (left.length) {
+      const line = left.filter(p => beside(left[0], p));
+      line.forEach(p => left.splice(left.indexOf(p), 1));
+      const row = { description: null, quantity: null, unit_price: null, amount: null, place: null };
+      for (const cell of line) {
+        const away = c => c ? Math.min(Math.abs(c.box[0] - cell.box[0]), Math.abs(c.box[2] - cell.box[2])) : 9;
+        const name = Object.keys(columns).sort((a, b) => away(columns[a]) - away(columns[b]))[0];
+        if (name !== "description") row[name] = money(cell.text) ?? row[name];
+        else if (/\p{L}/u.test(cell.text)) Object.assign(row, { description: cell.text, place: { page: cell.page, box: cell.box } });
+      }
+      if (row.description && row.amount) rows.push(row);
+      else if (row.description && rows.length) rows.at(-1).description += ` ${row.description}`;  // A long name goes on.
+    }
+    if (rows.length) return { rows, trusted: false, error: null };
+  }
+  return { rows: [], trusted: false, error: null };
 }
 
 /** Join words that belong together. Words are { text, page, left, top, right, bottom } in pixels. */
@@ -242,5 +296,5 @@ export async function read(file, say = () => {}) {
   if (!pdf && !starts(0x89, 0x50, 0x4e, 0x47) && !starts(0xff, 0xd8, 0xff)) throw new Error("Upload a PDF, PNG or JPEG file.");
   const { images, pieces } = pdf ? await readPdf(data, say) : await readImage(file, say);
   if (!pieces.length) throw new Error("No text was found in this file.");
-  return { images, pieces, fields: pickFields(pieces) };
+  return { images, pieces, fields: pickFields(pieces), items: pickItems(pieces) };
 }

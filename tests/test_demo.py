@@ -7,6 +7,7 @@ import pytest
 
 from invoicebench import ocr, pages
 from invoicebench.generate import generate
+from invoicebench.items import adds_up
 from invoicebench.normalize import canonical
 from invoicebench.schema import FIELD_KINDS
 from invoiceflow import demo
@@ -28,12 +29,23 @@ def test_build(tmp_path):
 
 CHECK = """
 import { readFileSync } from "node:fs";
-const { pickFields, clean } = await import(process.argv[1]);
+const { pickFields, pickItems, clean } = await import(process.argv[1]);
 const rows = JSON.parse(readFileSync(0, "utf8"));
-console.log(JSON.stringify(rows.map(pieces =>
-  clean(Object.fromEntries(Object.entries(pickFields(pieces)).map(([k, f]) => [k, f.value]))).values
-)));
+const read = process.argv[2] === "items" ? pieces => pickItems(pieces).rows : pieces =>
+  clean(Object.fromEntries(
+    Object.entries(pickFields(pieces)).map(([k, f]) => [k, f.value]))).values;
+console.log(JSON.stringify(rows.map(read)));
 """
+
+
+def in_node(tmp_path, pieces, *args):
+    reader = tmp_path / "reader.mjs"
+    reader.write_text(demo.web_files()["reader.js"], encoding="utf-8")
+    found = subprocess.run(
+        ["node", "--input-type=module", "-e", CHECK, reader.as_uri(), *args],
+        input=json.dumps(pieces), capture_output=True, text=True, encoding="utf-8", check=True,
+    )
+    return json.loads(found.stdout)
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
@@ -45,13 +57,9 @@ def test_the_browser_reader_finds_every_field_on_all_layouts(tmp_path):
         [{"text": x.text, "page": x.page, "box": x.box} for x in ocr.read(pages.render(path))]
         for path in (root / row["file"] for row in rows)
     ]
-    reader = tmp_path / "reader.mjs"
-    reader.write_text(demo.web_files()["reader.js"], encoding="utf-8")
-    found = subprocess.run(
-        ["node", "--input-type=module", "-e", CHECK, reader.as_uri()],
-        input=json.dumps(pieces), capture_output=True, text=True, encoding="utf-8", check=True,
-    )
-    for row, values in zip(rows, json.loads(found.stdout), strict=True):
+    for row, items in zip(rows, in_node(tmp_path, pieces, "items"), strict=True):
+        assert items and adds_up(items, row["labels"]), row["id"]
+    for row, values in zip(rows, in_node(tmp_path, pieces), strict=True):
         for name, kind in FIELD_KINDS.items():
             expected = canonical(kind, row["labels"][name])
             assert canonical(kind, values[name]) == expected, (row["id"], name)

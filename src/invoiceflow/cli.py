@@ -50,13 +50,15 @@ def main(argv: list[str] | None = None) -> int:
         second = build(config.second_extractor) if config.second_extractor else None
     except ValueError as e:
         parser.error(f"EXTRACTOR: {e}")
+    if config.line_items and not hasattr(extractor, "items"):
+        parser.error("LINE_ITEMS: only open/<model> extractors read line items")
     model = ConfidenceModel.load(Path(config.confidence_model)) if config.confidence_model else None
     judge = Judge(model, extractor.name, second.name if second else None)
     if judge.model is None:
         logging.warning("No confidence model fits these extractors: a person checks every invoice.")
     worker = Worker(
         config.database_url, LocalStorage(config.storage), extractor, judge, second,
-        config.max_daily_cost_usd,
+        config.line_items, config.max_daily_cost_usd,
     )
     for name in (signal.SIGINT, signal.SIGTERM):
         signal.signal(name, lambda *_: worker.stop.set())

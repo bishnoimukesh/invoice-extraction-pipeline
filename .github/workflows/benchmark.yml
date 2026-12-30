@@ -14,6 +14,10 @@ on:
       models:
         description: Ollama model names, as a JSON list
         default: '["qwen3-vl:2b-instruct", "qwen3-vl:4b-instruct"]'
+      what:
+        description: Read the header fields or the item table (receipts only)
+        type: choice
+        options: [header, items]
 permissions:
   contents: read
 env:
@@ -69,6 +73,7 @@ jobs:
       MODEL: ${{ matrix.model }}
       PART: ${{ matrix.part }}
       LIMIT: ${{ inputs.limit }}
+      WHAT: ${{ inputs.what }}
       OPEN_MODEL_MAX_EDGE: "1024"
     steps:
       - uses: actions/checkout@v4
@@ -85,7 +90,7 @@ jobs:
           docker exec ollama ollama --version
           docker exec ollama ollama list
       - run: >
-          uv run --no-sync invoicebench run data --models "open/$MODEL"
+          uv run --no-sync invoicebench run data --models "open/$MODEL" --what "$WHAT"
           --limit "$LIMIT" --part "$PART/10" --workers 1 --out "runs/$PART"
       - name: Show failures
         if: always()

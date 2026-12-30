@@ -108,6 +108,8 @@ def test_learning_finds_the_useful_fact():
     model = calibrate.fit(examples, 0.98)
     result = calibrate.evaluate(model, examples)
     assert result["approved_accuracy"] >= 0.98 and result["calibration_error"] < 0.03
+    sure = {"second_read_agrees": 1.0, "clear_print": 1.0}
+    assert model.trusts("total", sure) and not model.trusts("tax", sure)  # Never seen in training.
     assert calibrate.fit(examples, 0.98, ("second_read_agrees",)).threshold is None
     with pytest.raises(ValueError, match="both"):
         train([e for e in examples if e.correct])

@@ -141,9 +141,11 @@ def finish(
         _close_attempt(conn, job, "succeeded" if owned else "lost", result)
         if owned:
             conn.execute(
-                "INSERT INTO extractions (job_id, method, fields, status, reason) "
-                "VALUES (%s, %s, %s, %s, %s)",
-                (job.id, method, Jsonb(verdict.fields), verdict.status, verdict.reason),
+                "INSERT INTO extractions (job_id, method, fields, items, status, reason) "
+                "VALUES (%s, %s, %s, %s, %s, %s)",
+                (job.id, method, Jsonb(verdict.fields),
+                 None if verdict.items is None else Jsonb(verdict.items),
+                 verdict.status, verdict.reason),
             )
     return owned
 

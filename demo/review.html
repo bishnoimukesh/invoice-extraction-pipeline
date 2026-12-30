@@ -19,12 +19,18 @@
   .field.check { border-left-color: var(--pen); }
   .field.done { border-left-color: var(--action); }
   .top { display: flex; align-items: center; gap: .75rem; min-height: 2rem; margin-bottom: .25rem; }
-  .top label { font-weight: 600; margin-right: auto; }
+  .top label, .top h2 { font-size: 1rem; margin: 0; font-weight: 600; margin-right: auto; }
   .top span { color: var(--quiet); }
   .top button { padding: .05rem .6rem; }
-  .field input { font: inherit; font-variant-numeric: tabular-nums; width: 100%; padding: .35rem .5rem; color: inherit; background: transparent; border: 1px solid var(--rule); border-radius: 4px; }
+  .field input { min-width: 0; font: inherit; font-variant-numeric: tabular-nums; width: 100%; padding: .35rem .5rem; color: inherit; background: transparent; border: 1px solid var(--rule); border-radius: 4px; }
   .field p { margin: .2rem 0 0; font-size: .875rem; color: var(--quiet); overflow-wrap: anywhere; }
   .field .problem { color: var(--wrong); font-weight: 600; }
+  .rows { border-top: 1px solid var(--rule); margin-top: 1rem; padding-top: 1rem; }
+  .row { display: grid; grid-template-columns: 3.5rem 1fr 1fr auto; gap: .35rem .5rem; margin-bottom: .9rem; }
+  .row .description, .row .problem { grid-column: 1 / -1; }
+  .row .problem:empty { display: none; }
+  .row small { display: block; color: var(--quiet); }
+  .row button { align-self: end; }
   footer { border-top: 1px solid var(--rule); }
   footer div { display: flex; gap: .75rem; align-items: center; }
   footer a { margin-left: auto; }
@@ -61,7 +67,7 @@
   const el = (tag, props = {}) => Object.assign(document.createElement(tag), props);
   const pen = el("div", { id: "pen", hidden: true });
   const skipped = new Set();
-  let current = null, fields = [], active = 0, since = 0, saving = false;
+  let current = null, fields = [], table = null, active = 0, since = 0, saving = false;
 
   // Only the time the page is visible counts as review time.
   const visibleTime = () => active + (document.hidden ? 0 : performance.now() - since);
@@ -102,13 +108,17 @@
     fields = Object.entries(doc.extraction.fields).map(([name, f]) =>
       field(name, f, again?.fields[name] ?? (again ? null : f.value),
         !again && doc.review !== "approved" && (!f.trusted || doc.reason === "random check")));
-    $("fields").replaceChildren(...fields.map(f => f.box));
+    const read = doc.extraction.items;
+    table = read && items(read, again?.items ?? read.rows,
+      !again && doc.review !== "approved" && (!read.trusted || doc.reason === "random check"));
+    $("fields").replaceChildren(...fields.map(f => f.box), ...table ? [table.box] : []);
+    table?.add();
     $("empty").hidden = true;
     $("form").hidden = $("pages").hidden = false;
     active = 0; since = performance.now();
     await showPages(id);
     if (current !== doc) return;  // Skipped while the pages were loading.
-    (fields.find(f => f.check) ?? fields[0]).input.focus();
+    (unchecked() ?? fields[0]).input.focus();
   }
 
   async function showPages(id) {
@@ -161,10 +171,84 @@
     };
     confirm.onclick = f.confirm;
     input.onfocus = () => { mark(machine.place); input.select(); };
-    input.oninput = () => { f.done = false; problem.textContent = ""; f.draw(); };
+    input.oninput = () => { f.done = false; problem.textContent = ""; f.draw(); table?.add(); };
     box.append(top, input, problem, note);
     f.draw();
     return f;
+  }
+
+  // For adding up only. Saving reads the values again and refuses unclear ones.
+  function amount(text) {
+    const s = text.replace(/[^\d.,-]/g, ""), cut = s.search(/[.,]\d{1,2}$/), plain = t => t.replace(/[.,]/g, "");
+    return s ? Number(cut < 0 ? plain(s) : `${plain(s.slice(0, cut))}.${s.slice(cut + 1)}`) : NaN;
+  }
+
+  // The item table is checked as a whole, so it behaves like one more field.
+  function items(machine, start, check) {
+    const names = { description: "Description", quantity: "Quantity", unit_price: "Unit price", amount: "Amount" };
+    const box = el("section", { className: "field rows" + (check ? " check" : "") });
+    const state = el("span"), top = el("div", { className: "top" }), list = el("div");
+    const confirm = el("button", { type: "button", tabIndex: -1, textContent: "Confirm" });
+    confirm.setAttribute("aria-label", "Confirm line items");
+    const more = el("button", { type: "button", textContent: "Add a row" });
+    const sum = el("p", { role: "status" });
+    top.append(el("h2", { textContent: "Line items" }), state, confirm);
+    box.append(top, list, more, sum);
+    const values = () => [...list.children].map(row =>
+      Object.fromEntries([...row.querySelectorAll("input")].map(i => [i.name, i.value.trim() || null])));
+    let before;
+    const t = { box, check, done: false, values, get input() { return list.querySelector("input") ?? more; } };
+    t.add = () => {  // Compare the rows with the printed subtotal, or with the total.
+      const goal = fields.find(f => f.name === "subtotal" && f.input.value) ?? fields.find(f => f.name === "total");
+      const all = values().map(r => amount(r.amount ?? "")), want = amount(goal.input.value);
+      const have = all.reduce((a, b) => a + b, 0), show = n => n.toFixed(2);
+      sum.textContent = !all.length ? machine.error ? "The rows could not be read. Add them by hand." : "No rows were found."
+        : Number.isNaN(have) || Number.isNaN(want) ? ""
+        : Math.abs(have - want) < .021 ? `The rows add up to the ${goal.name}.`
+        : `The rows add up to ${show(have)}, but the ${goal.name} is ${show(want)}.`;
+    };
+    t.draw = () => {
+      const changed = JSON.stringify(values()) !== before;
+      state.textContent = changed ? "Changed" : t.done ? "Confirmed" : check || !machine.trusted ? "" : "Trusted";
+      box.classList.toggle("done", t.done);
+      confirm.hidden = !check || t.done;
+      t.add();
+    };
+    const edited = () => { t.done = false; t.draw(); };
+    t.confirm = () => { t.done = true; t.draw(); (unchecked()?.input ?? $("save")).focus(); };
+    t.enter = input => {  // Down through the rows. Enter on the last one confirms the table.
+      const next = input.closest(".row").nextElementSibling;
+      if (next) next.querySelector(`[name=${input.name}]`).focus(); else t.confirm();
+    };
+    function row(values) {
+      const line = el("div", { className: "row" });
+      for (const [name, text] of Object.entries(names)) {
+        const label = el("label", { className: name }), value = values[name] ?? "";
+        const input = el("input", { name, value, defaultValue: value, autocomplete: "off", spellcheck: false });
+        input.onfocus = () => { mark(values.place); input.select(); };
+        input.oninput = () => { line.lastChild.textContent = ""; edited(); };
+        label.append(el("small", { textContent: text }), input);
+        line.append(label);
+      }
+      const remove = el("button", { type: "button", textContent: "Remove" });
+      remove.setAttribute("aria-label", `Remove ${values.description ?? "row"}`);
+      remove.onclick = () => { (line.nextElementSibling ?? line.previousElementSibling)?.querySelector("input").focus(); line.remove(); edited(); };
+      line.append(remove, el("p", { className: "problem", role: "alert" }));
+      list.append(line);
+      return line;
+    }
+    t.problems = found => [...list.children].map((line, n) => {
+      const wrong = Object.keys(names).filter(name => found[`items.${n}.${name}`]);
+      line.querySelector(".problem").textContent = wrong.map(name => `${names[name]}: ${found[`items.${n}.${name}`]}`).join(" ");
+      return wrong.length ? line.querySelector(`[name=${wrong[0]}]`) : null;
+    }).find(Boolean);
+    more.onclick = () => { row({}).querySelector("input").focus(); edited(); };
+    confirm.onclick = t.confirm;
+    start.forEach(row);
+    before = JSON.stringify(values());
+    state.textContent = check || !machine.trusted ? "" : "Trusted";
+    confirm.hidden = !check;
+    return t;
   }
 
   function mark(place) {
@@ -184,13 +268,14 @@
     if (y < 40 || y > area.height - 80) $("pages").scrollTop += y - area.height / 3;
   }
 
-  const unchecked = () => fields.find(f => f.check && !f.done);
+  const remaining = () => [...fields, ...table ? [table] : []].filter(f => f.check && !f.done);
+  const unchecked = () => remaining()[0];
 
   async function save() {
     if (saving || !current) return;
     const left = unchecked();
     if (left) {
-      const count = fields.filter(f => f.check && !f.done).length;
+      const count = remaining().length;
       $("message").textContent = `${count} ${count === 1 ? "value" : "values"} still to confirm. Check each one and press Confirm.`;
       return left.input.focus();
     }
@@ -202,14 +287,15 @@
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           values: Object.fromEntries(fields.map(f => [f.name, f.input.value.trim() || null])),
-          last_review: current.last_review?.id ?? null, seconds: visibleTime() / 1000,
+          items: table && table.values(), last_review: current.last_review?.id ?? null, seconds: visibleTime() / 1000,
         }),
       });
       if (response.status === 422) {
         const problems = (await response.json()).detail.fields ?? {};
         for (const f of fields) f.problem.textContent = problems[f.name] ?? "";
         $("message").textContent = "Some values need another look.";
-        return fields.find(f => problems[f.name])?.input.focus();
+        const row = table?.problems(problems);
+        return (fields.find(f => problems[f.name])?.input ?? row)?.focus();
       }
       if (response.status === 409) {
         $("message").textContent = "Someone else has just reviewed this invoice. Reload to see their values, or skip it.";
@@ -238,10 +324,12 @@
   document.addEventListener("keydown", event => {
     if (event.isComposing || $("form").hidden) return;
     const f = fields.find(f => f.input === event.target);
+    const cell = !f && table?.box.contains(event.target) && event.target.matches("input") && event.target;
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
       if (event.repeat) return;
       if (f) { f.done = true; f.draw(); }
+      else if (cell) { table.done = true; table.draw(); }
       save();
     } else if (event.altKey && event.code === "KeyK") {
       event.preventDefault(); skip();
@@ -249,6 +337,11 @@
       event.preventDefault();
       if (event.repeat) return;  // Holding the key must not confirm everything.
       f.confirm();
+    } else if (cell && event.key === "Enter") {
+      event.preventDefault();
+      if (!event.repeat) table.enter(cell);
+    } else if (cell && event.key === "Escape") {
+      cell.value = cell.defaultValue; table.done = false; table.draw(); cell.select();
     } else if (f && event.key === "Escape") {
       f.input.value = f.start; f.done = false; f.problem.textContent = ""; f.draw(); f.input.select();
     }
