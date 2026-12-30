@@ -42,6 +42,7 @@ class Extraction:
     values: dict[str, str | None] | None  # None means the document failed.
     quotes: dict[str, str | None] | None = None
     error: str | None = None
+    retryable: bool = False  # Whether asking again could reasonably help.
     cost_usd: float = 0.0
     seconds: float = 0.0
     input_tokens: int = 0
@@ -102,12 +103,14 @@ class ClaudeExtractor:
         )
         if reply.stop_reason != "end_turn":
             result.error = f"stopped: {reply.stop_reason}"
+            result.retryable = reply.stop_reason != "refusal"
             return result
         texts = [block.text for block in reply.content if block.type == "text"]
         try:
             header = InvoiceHeader.model_validate_json(texts[-1] if texts else "")
         except ValidationError:
             result.error = "reply did not match the schema"
+            result.retryable = True
             return result
         result.values = header.values()
         result.quotes = {name: getattr(header, name).quote for name in FIELD_KINDS}
