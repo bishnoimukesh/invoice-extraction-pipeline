@@ -34,6 +34,7 @@ class Worker:
     def run(self) -> None:
         """Work until stop is set. The job in progress is finished first."""
         with psycopg.connect(self.url, autocommit=True) as conn:
+            queue.migrate(conn)  # The worker may start before the API.
             while not self.stop.is_set():
                 if not self.step(conn):
                     self.stop.wait(self.poll)
