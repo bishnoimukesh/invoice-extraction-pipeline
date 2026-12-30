@@ -29,3 +29,13 @@ def test_gate(now, good):
 def test_mixed_models_are_refused():
     with pytest.raises(ValueError, match="one model"):
         gate.snapshot({**rows(count=1), "x": {"model": "other", "outcomes": {}}})
+
+
+def test_fields_that_change_by_luck_are_not_compared():
+    def run(total, tax):
+        return {"model": "m", "outcomes": {"a": {"total": total, "tax": tax}}}
+
+    baseline = gate.steady(run("correct", "correct"), run("wrong", "correct"))
+    assert baseline["outcomes"]["a"] == {"total": "unsteady", "tax": "correct"}
+    assert gate.compare(baseline, run("wrong", "correct"))[0]
+    assert not gate.compare(baseline, run("correct", "wrong"))[0]

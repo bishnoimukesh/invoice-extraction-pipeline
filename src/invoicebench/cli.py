@@ -110,6 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("results", type=Path)
     check.add_argument("baseline", type=Path)
     check.add_argument("--model", required=True, help="result file name without .jsonl")
+    check.add_argument("--steady", type=Path, help="with --save: an earlier run of the same code")
     check.add_argument("--save", action="store_true", help="accept these results as the baseline")
     args = parser.parse_args(argv)
 
@@ -154,6 +155,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "gate":
         now = gate.snapshot(calibrate.load_results(args.results, args.model))
+        if args.steady:
+            now = gate.steady(now, json.loads(args.steady.read_text(encoding="utf-8")))
         if args.save:
             args.baseline.write_text(json.dumps(now) + "\n", encoding="utf-8", newline="\n")
             return 0

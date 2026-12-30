@@ -13,6 +13,24 @@ def snapshot(rows: dict[str, dict]) -> dict:
     }
 
 
+def steady(first: dict, second: dict) -> dict:
+    """A baseline from two runs of the same code. Fields that differ by luck are not compared."""
+    if first["model"] != second["model"] or first["outcomes"].keys() != second["outcomes"].keys():
+        raise ValueError("the two runs must use the same model and invoices")
+    return {
+        "model": first["model"],
+        "outcomes": {
+            name: {
+                field: outcome
+                if (outcome in CORRECT) == (second["outcomes"][name].get(field) in CORRECT)
+                else "unsteady"
+                for field, outcome in fields.items()
+            }
+            for name, fields in first["outcomes"].items()
+        },
+    }
+
+
 def compare(baseline: dict, now: dict, allowed: float = 0.03) -> tuple[bool, str]:
     """Pass unless more fields broke than were fixed, beyond a small allowance for luck."""
     if baseline["model"] != now["model"]:
@@ -22,6 +40,8 @@ def compare(baseline: dict, now: dict, allowed: float = 0.03) -> tuple[bool, str
     broke, fixed, total = [], [], 0
     for document, fields in baseline["outcomes"].items():
         for field, before in fields.items():
+            if before == "unsteady":
+                continue
             total += 1
             after = now["outcomes"][document].get(field, "missing")
             if (before in CORRECT) != (after in CORRECT):
