@@ -19,6 +19,24 @@ uv run invoicebench run data/generated --max-cost 1 --out runs/claude \
   --models rules claude-haiku-5-5 claude-sonnet-5-6 claude-opus-5-6
 ```
 
+### Public invoices
+
+[FATURA](https://zenodo.org/records/8261508) has 10,000 generated invoices in 50 layouts
+(CC BY 4.0, described in [this paper](https://arxiv.org/abs/2311.11856)). Download and unzip it, then:
+
+```bash
+uv run invoicebench import-fatura path/to/invoices_dataset_final data/fatura-dev
+uv run invoicebench import-fatura path/to/invoices_dataset_final data/fatura-heldout --held-out
+```
+
+Tune only on the 40 development layouts. The other ten are kept for final tests.
+
+Two limits to know about:
+
+- The amounts are random. Of 3,798 invoices with a subtotal, one kind of tax and a total, only 5
+  add up, so FATURA cannot be used to judge arithmetic checks.
+- Some printed fields have no label. Those are left out of the score, not counted as absent.
+
 ## Results so far
 
 | Method | Data | Fields correct | Invoices fully correct |

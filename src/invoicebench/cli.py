@@ -4,7 +4,7 @@ from pathlib import Path
 
 import anthropic
 
-from . import dataset, generate
+from . import dataset, fatura, generate
 from .extract import PRICES, ClaudeExtractor, RulesExtractor
 from .run import Budget, run
 from .schema import FIELD_KINDS
@@ -41,6 +41,11 @@ def main(argv: list[str] | None = None) -> int:
     make.add_argument("root", type=Path)
     make.add_argument("--count", type=int, default=60)
     make.add_argument("--seed", type=int, default=7)
+    imp = commands.add_parser("import-fatura", help="convert the FATURA dataset")
+    imp.add_argument("source", type=Path, help="the unzipped invoices_dataset_final folder")
+    imp.add_argument("root", type=Path)
+    imp.add_argument("--held-out", action="store_true", help="the ten layouts kept for final tests")
+    imp.add_argument("--per-layout", type=int, default=5)
     bench = commands.add_parser("run", help="measure accuracy and cost for each model")
     bench.add_argument("root", type=Path)
     bench.add_argument("--models", nargs="+", default=["rules"], choices=["rules", *PRICES])
@@ -54,6 +59,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "generate":
         generate.generate(args.root, args.count, args.seed)
         print(f"Wrote {args.count} invoices to {args.root}")
+        return 0
+
+    if args.command == "import-fatura":
+        count = fatura.convert(args.source, args.root, args.held_out, args.per_layout)
+        print(f"Wrote {count} invoices to {args.root}")
         return 0
 
     docs = dataset.load(args.root)[: args.limit]
