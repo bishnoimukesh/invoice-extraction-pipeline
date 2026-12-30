@@ -4,7 +4,7 @@ import signal
 
 import uvicorn
 
-from invoicebench.extract import PRICES, ClaudeExtractor, RulesExtractor
+from invoicebench.extract import build
 
 from .api import create_app
 from .config import Config
@@ -27,11 +27,10 @@ def main(argv: list[str] | None = None) -> int:
         uvicorn.run(create_app(config), host=args.host, port=args.port)
         return 0
 
-    if config.extractor != "rules" and config.extractor not in PRICES:
-        parser.error(f"EXTRACTOR must be one of: rules, {', '.join(PRICES)}")
-    extractor = (
-        RulesExtractor() if config.extractor == "rules" else ClaudeExtractor(config.extractor)
-    )
+    try:
+        extractor = build(config.extractor)
+    except ValueError as e:
+        parser.error(f"EXTRACTOR: {e}")
     worker = Worker(
         config.database_url, LocalStorage(config.storage), extractor, config.max_daily_cost_usd
     )

@@ -1,5 +1,6 @@
 """Extractors take a document path and return an Extraction. None of them sees the labels."""
 
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -7,6 +8,7 @@ from pathlib import Path
 from typing import Protocol
 
 import anthropic
+import httpx2
 from pydantic import ValidationError
 
 from . import pages
@@ -47,6 +49,10 @@ class Extraction:
     seconds: float = 0.0
     input_tokens: int = 0
     output_tokens: int = 0
+
+
+class ModelUnavailable(Exception):
+    """The model server is missing or refuses us, so every other invoice would fail too."""
 
 
 class Extractor(Protocol):
@@ -117,6 +123,90 @@ class ClaudeExtractor:
         return result
 
 
+class OpenModelExtractor:
+    """A free model behind an OpenAI-compatible server, such as Ollama.
+
+    Cost is recorded as zero, so do not point this at a service that charges.
+    """
+
+    def __init__(self, model: str, url: str | None = None, retry_seconds: float = 5.0):
+        self.name = f"open/{model}"
+        self.model = model
+        self.retry_seconds = retry_seconds
+        key = os.environ.get("OPEN_MODEL_KEY")
+        self.client = httpx2.Client(
+            base_url=url or os.environ.get("OPEN_MODEL_URL", "http://127.0.0.1:11434/v1/"),
+            headers={"Authorization": f"Bearer {key}"} if key else {},
+            timeout=httpx2.Timeout(900, connect=10),  # A small machine can take minutes per page.
+        )
+
+    def max_cost(self, path: Path) -> float:
+        return 0.0
+
+    def _ask(self, body: dict) -> dict:
+        for attempt in range(5):
+            try:
+                reply = self.client.post("chat/completions", json=body)
+            except httpx2.ConnectError as e:
+                raise ModelUnavailable(f"no model server at {self.client.base_url}") from e
+            except httpx2.HTTPError as e:
+                raise OSError(f"model server: {type(e).__name__}") from e
+            if reply.status_code != 429 and reply.status_code < 500:
+                break
+            if attempt < 4:
+                wait = reply.headers.get("retry-after", "")
+                default = self.retry_seconds * 2**attempt
+                time.sleep(min(float(wait), 120) if wait.isdecimal() else default)
+        if reply.status_code >= 500:
+            raise OSError(f"model server returned {reply.status_code}")
+        if reply.status_code >= 400:
+            raise ModelUnavailable(f"model server returned {reply.status_code}: {reply.text[:300]}")
+        return reply.json()
+
+    def __call__(self, path: Path) -> Extraction:
+        content = [
+            {"type": "image_url", "image_url": {
+                "url": "data:image/png;base64," + pages.to_block(p)["source"]["data"]
+            }}
+            for p in pages.render(path)
+        ]
+        content.append({"type": "text", "text": "Extract the header fields of this invoice."})
+        started = time.perf_counter()
+        reply = self._ask({
+            "model": self.model,
+            "temperature": 0,
+            "max_tokens": 1500,
+            "reasoning_effort": "none",
+            "messages": [
+                {"role": "system", "content": SYSTEM}, {"role": "user", "content": content},
+            ],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "invoice", "strict": True, "schema": InvoiceHeader.model_json_schema(),
+                },
+            },
+        })
+        usage = reply.get("usage") or {}
+        result = Extraction(
+            values=None, seconds=time.perf_counter() - started,
+            input_tokens=usage.get("prompt_tokens", 0),
+            output_tokens=usage.get("completion_tokens", 0),
+        )
+        choice = reply["choices"][0]
+        if choice.get("finish_reason") != "stop":
+            result.error = f"stopped: {choice.get('finish_reason')}"
+            return result
+        try:
+            header = InvoiceHeader.model_validate_json(choice["message"].get("content") or "")
+        except ValidationError:
+            result.error = "reply did not match the schema"
+            return result
+        result.values = header.values()
+        result.quotes = {name: getattr(header, name).quote for name in FIELD_KINDS}
+        return result
+
+
 class RulesExtractor:
     """A free baseline: regular expressions over the PDF's own text. It shows what the
     model adds, and lets the whole command run without an API key."""
@@ -148,3 +238,14 @@ class RulesExtractor:
         if match := re.search(r"[$€£₹]", body):
             values["currency"] = match.group(0)
         return Extraction(values=values, seconds=time.perf_counter() - started)
+
+
+def build(name: str, effort: str = "low") -> Extractor:
+    """Make the extractor for a name: "rules", "open/<model>" or a Claude model."""
+    if name == "rules":
+        return RulesExtractor()
+    if name.startswith("open/"):
+        return OpenModelExtractor(name.removeprefix("open/"))
+    if name in PRICES:
+        return ClaudeExtractor(name, effort=effort)
+    raise ValueError(f"unknown model {name!r}; use rules, open/<model>, {', '.join(PRICES)}")

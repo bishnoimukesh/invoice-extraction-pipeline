@@ -8,13 +8,13 @@ from pathlib import Path
 import anthropic
 
 from .dataset import Document
-from .extract import Extraction, Extractor
+from .extract import Extraction, Extractor, ModelUnavailable
 from .score import score_document
 
 # These stop the run: every later document would fail the same way.
 FATAL = (
     anthropic.AuthenticationError, anthropic.PermissionDeniedError, anthropic.NotFoundError,
-    anthropic.BadRequestError,
+    anthropic.BadRequestError, ModelUnavailable,
 )
 
 

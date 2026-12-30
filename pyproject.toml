@@ -13,6 +13,7 @@ dependencies = [
     "uvicorn>=0.58.0",
     "python-multipart>=0.0.37",
     "psycopg[binary,pool]>=3.3.11",
+    "httpx2>=2.18.4",
 ]
 
 [project.scripts]
@@ -21,7 +22,6 @@ invoiceflow = "invoiceflow.cli:main"
 
 [dependency-groups]
 dev = [
-    "httpx2>=2.18.4",
     "pytest",
     "ruff",
 ]

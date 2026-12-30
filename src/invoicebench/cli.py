@@ -1,11 +1,13 @@
 import argparse
+import json
+import re
 import sys
 from pathlib import Path
 
 import anthropic
 
 from . import dataset, fatura, generate
-from .extract import PRICES, ClaudeExtractor, RulesExtractor
+from .extract import ModelUnavailable, build
 from .run import Budget, run
 from .schema import FIELD_KINDS
 from .score import summarise
@@ -34,6 +36,27 @@ def report(results: dict[str, dict]) -> str:
     return "\n".join(lines)
 
 
+def merge(folder: Path) -> dict[str, dict]:
+    """Combine result files with the same name from any subfolder, such as parallel parts."""
+    rows: dict[str, dict[str, dict]] = {}
+    for path in sorted(folder.rglob("*.jsonl")):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            row = json.loads(line)
+            if row["id"] in rows.setdefault(path.stem, {}):
+                raise ValueError(f"{row['id']} appears twice for {path.stem}")
+            rows[path.stem][row["id"]] = row
+    if len({frozenset(r) for r in rows.values()}) > 1:
+        print("WARNING: the models were not measured on the same invoices.", file=sys.stderr)
+    return {name: summarise(r.values()) for name, r in rows.items()}
+
+
+def part(text: str) -> tuple[int, int]:
+    index, count = map(int, text.split("/"))
+    if not 1 <= index <= count:
+        raise ValueError
+    return index, count
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="invoicebench")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -48,12 +71,17 @@ def main(argv: list[str] | None = None) -> int:
     imp.add_argument("--per-layout", type=int, default=5)
     bench = commands.add_parser("run", help="measure accuracy and cost for each model")
     bench.add_argument("root", type=Path)
-    bench.add_argument("--models", nargs="+", default=["rules"], choices=["rules", *PRICES])
+    bench.add_argument("--models", nargs="+", default=["rules"],
+                       help="rules, open/<model>, or a Claude model")
     bench.add_argument("--limit", type=int, help="use only the first N invoices")
+    bench.add_argument("--part", type=part, default=(1, 1), help="run a share, such as 2/4")
+    bench.add_argument("--workers", type=int, default=4, help="invoices read at the same time")
     bench.add_argument("--max-cost", type=float, default=1.0, help="USD limit for this command")
     bench.add_argument("--effort", default="low", choices=["low", "medium", "high"])
     bench.add_argument("--out", type=Path, default=Path("runs/latest"),
                        help="results folder; use a new one after changing prompt or data")
+    show = commands.add_parser("report", help="combine saved results into one table")
+    show.add_argument("folder", type=Path)
     args = parser.parse_args(argv)
 
     if args.command == "generate":
@@ -66,18 +94,28 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Wrote {count} invoices to {args.root}")
         return 0
 
-    docs = dataset.load(args.root)[: args.limit]
+    if args.command == "report":
+        print(report(merge(args.folder)))
+        return 0
+
+    index, count = args.part
+    docs = dataset.load(args.root)[: args.limit][index - 1 :: count]
+    try:
+        extractors = [build(name, args.effort) for name in args.models]
+    except ValueError as e:
+        parser.error(str(e))
     budget, results, skipped = Budget(args.max_cost), {}, 0
     try:
-        for model in args.models:
-            if model == "rules":
-                extractor, stem = RulesExtractor(), "rules"
-            else:
-                extractor = ClaudeExtractor(model, effort=args.effort)
-                stem = f"{model}-{args.effort}"
-            rows, missed = run(extractor, docs, args.out / f"{stem}.jsonl", budget)
-            results[model] = summarise(rows)
+        for extractor in extractors:
+            stem = re.sub(r"[^\w.-]+", "_", extractor.name)
+            if extractor.name.startswith("claude-"):
+                stem += f"-{args.effort}"
+            rows, missed = run(extractor, docs, args.out / f"{stem}.jsonl", budget, args.workers)
+            results[extractor.name] = summarise(rows)
             skipped += missed
+    except ModelUnavailable as e:
+        print(f"Stopped: {e}", file=sys.stderr)
+        return 1
     except anthropic.APIStatusError as e:
         print(f"Stopped: the API returned {e.status_code}: {e.message}", file=sys.stderr)
         return 1
