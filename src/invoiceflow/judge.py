@@ -53,7 +53,7 @@ class Judge:
                 "place": {"page": line.page, "box": line.box} if line else None,
             }
         if self.model is None:
-            return Verdict(fields, "needs_review", "no confidence model for this extractor")
+            return Verdict(fields, "needs_review", "no confidence score yet, so a person checks it")
         if doubtful:
             return Verdict(fields, "needs_review", "doubtful: " + ", ".join(doubtful))
         if self.rng.random() < self.audit_share:  # Otherwise confident mistakes stay hidden.

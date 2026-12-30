@@ -18,8 +18,10 @@
   .field { padding: .5rem .5rem .6rem .75rem; border-left: 5px solid transparent; }
   .field.check { border-left-color: var(--pen); }
   .field.done { border-left-color: var(--action); }
-  .field label { display: flex; justify-content: space-between; gap: 1rem; font-weight: 600; }
-  .field label span { font-weight: 400; color: var(--quiet); }
+  .top { display: flex; align-items: center; gap: .75rem; min-height: 2rem; margin-bottom: .25rem; }
+  .top label { font-weight: 600; margin-right: auto; }
+  .top span { color: var(--quiet); }
+  .top button { padding: .05rem .6rem; }
   .field input { font: inherit; font-variant-numeric: tabular-nums; width: 100%; padding: .35rem .5rem; color: inherit; background: transparent; border: 1px solid var(--rule); border-radius: 4px; }
   .field p { margin: .2rem 0 0; font-size: .875rem; color: var(--quiet); overflow-wrap: anywhere; }
   .field .problem { color: var(--wrong); font-weight: 600; }
@@ -45,7 +47,7 @@
     <div><button class="main" id="save">Save review</button>
       <button type="button" id="skip">Skip</button><a href=".">All invoices</a></div>
     <p id="message" role="status"></p>
-    <p><kbd>Enter</kbd> confirms a value and moves on. <kbd>Esc</kbd> restores it.
+    <p>Click <kbd>Confirm</kbd> or press <kbd>Enter</kbd> to move on. <kbd>Esc</kbd> restores it.
       <kbd>Ctrl+Enter</kbd> saves. <kbd>Alt+K</kbd> skips.</p>
   </footer>
 </form>
@@ -113,13 +115,15 @@
     $("pages").replaceChildren();
     const url = n => `documents/${id}/pages/${n}.png`;
     const shown = current, first = await get(url(0));
-    await first.blob();
-    if (current !== shown) return;
+    const count = Number(first.headers.get("x-page-count"));
+    const blobs = [first, ...await Promise.all(Array.from({ length: count - 1 }, (_, n) => get(url(n + 1))))]
+      .map(response => response.blob());
     const loaded = [];
-    for (let n = 0; n < Number(first.headers.get("x-page-count")); n++) {
+    for (const [n, blob] of (await Promise.all(blobs)).entries()) {
+      if (current !== shown) return;
       const page = el("div", { className: "page" });
-      const image = el("img", { src: url(n), alt: `Page ${n + 1}` });
-      loaded.push(image.decode().catch(() => {}));
+      const image = el("img", { src: URL.createObjectURL(blob), alt: `Page ${n + 1}` });
+      loaded.push(image.decode().catch(() => {}).then(() => URL.revokeObjectURL(image.src)));
       page.append(image);
       $("pages").append(page);
     }
@@ -131,8 +135,11 @@
     const box = el("div", { className: "field" + (check ? " check" : "") });
     const input = el("input", { id: name, value: value ?? "", autocomplete: "off", spellcheck: false, placeholder: "Not on the invoice" });
     const label = el("label", { htmlFor: name, textContent: name[0].toUpperCase() + name.slice(1).replaceAll("_", " ") });
-    const state = el("span");
-    label.append(state);
+    const state = el("span"), top = el("div", { className: "top" });
+    // Enter does the same, so the button is left out of the Tab order.
+    const confirm = el("button", { type: "button", tabIndex: -1, textContent: "Confirm" });
+    confirm.setAttribute("aria-label", `Confirm ${name.replaceAll("_", " ")}`);
+    top.append(label, state, confirm);
     const note = el("p", { id: `${name}-note` });
     const problem = el("p", { className: "problem", id: `${name}-problem` });
     input.setAttribute("aria-describedby", `${name}-problem ${name}-note`);
@@ -142,13 +149,20 @@
     const f = { name, box, input, problem, machine, start: value ?? "", check, done: false };
     f.draw = () => {
       const changed = input.value !== f.start;
-      state.textContent = changed ? "Changed" : f.done ? "Confirmed" : check ? `Check${score}` : `Trusted${score}`;
+      state.textContent = changed ? "Changed" : f.done ? "Confirmed" : check ? score.slice(2) : `Trusted${score}`;
       if (!check && !changed && !machine.trusted) state.textContent = "";
       box.classList.toggle("done", f.done);
+      confirm.hidden = !check || f.done;
     };
+    f.confirm = () => {
+      f.done = true; f.draw();
+      const left = unchecked();
+      if (left) left.input.focus(); else $("save").focus();
+    };
+    confirm.onclick = f.confirm;
     input.onfocus = () => { mark(machine.place); input.select(); };
     input.oninput = () => { f.done = false; problem.textContent = ""; f.draw(); };
-    box.append(label, input, problem, note);
+    box.append(top, input, problem, note);
     f.draw();
     return f;
   }
@@ -177,7 +191,7 @@
     const left = unchecked();
     if (left) {
       const count = fields.filter(f => f.check && !f.done).length;
-      $("message").textContent = `${count} ${count === 1 ? "value" : "values"} still to confirm.`;
+      $("message").textContent = `${count} ${count === 1 ? "value" : "values"} still to confirm. Check each one and press Confirm.`;
       return left.input.focus();
     }
     saving = true;
@@ -234,9 +248,7 @@
     } else if (f && event.key === "Enter") {
       event.preventDefault();
       if (event.repeat) return;  // Holding the key must not confirm everything.
-      f.done = true; f.draw();
-      const left = unchecked();
-      if (left) left.input.focus(); else $("save").focus();
+      f.confirm();
     } else if (f && event.key === "Escape") {
       f.input.value = f.start; f.done = false; f.problem.textContent = ""; f.draw(); f.input.select();
     }

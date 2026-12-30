@@ -224,7 +224,7 @@ def trusting(threshold):
     (trusting(0.9), "120.00", 1.0, "needs_review", "random check"),
     (trusting(None), "120.00", 0.0, "needs_review", "doubtful"),
     (ConfidenceModel({}, 9.0, 0.5, extractor="other"), "120.00", 0.0, "needs_review", "no conf"),
-    (None, "120.00", 0.0, "needs_review", "no confidence model"),
+    (None, "120.00", 0.0, "needs_review", "no confidence score"),
 ])
 def test_only_trusted_invoices_skip_review(
     conn, url, storage, tmp_path, model, second, audit, status, reason

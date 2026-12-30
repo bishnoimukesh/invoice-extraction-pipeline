@@ -1,63 +1,129 @@
-// Runs the real pages without a server. Results were made by the real pipeline beforehand;
-// reviews stay in this browser tab and are gone when it is closed.
+// Runs the real pages without a server: it answers their requests from data kept in this browser.
 (() => {
-  const docs = window.DEMO;
-  const load = () => JSON.parse(sessionStorage.getItem("reviews") ?? "{}");
-  const reply = (body, status = 200, headers = {}) =>
-    new Response(JSON.stringify(body), { status, headers });
-  const doc = d => {
-    const last = load()[d.id];
-    return { ...d, reviewed: Boolean(last), last_review: last ?? null };
-  };
+  const serverFetch = window.fetch.bind(window);
+  const reader = import("./reader.js");
+  const reply = (body, status = 200) => new Response(JSON.stringify(body), { status });
 
-  // A short version of the server's checks.
-  function problems(values) {
-    const found = {};
-    for (const [name, value] of Object.entries(values)) {
-      if (!value) continue;
-      if (["subtotal", "tax", "total"].includes(name) && !/^[^\d\-(]*[-(]?\d[\d.,' ]*[^\d]{0,5}$/.test(value))
-        found[name] = "Enter an amount, such as 1234.50.";
-      if (name.endsWith("_date") && !/\d{4}/.test(value)) found[name] = "Enter a date as YYYY-MM-DD.";
+  // Uploads and reviews survive a reload. They never leave this browser.
+  const db = new Promise((done, failed) => {
+    const request = indexedDB.open("invoice-demo", 1);
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore("uploads", { keyPath: "id" });
+      request.result.createObjectStore("reviews", { keyPath: "document" });
+    };
+    request.onsuccess = () => done(request.result);
+    request.onerror = () => failed(request.error);
+  });
+  async function ask(store, mode, work) {
+    const transaction = (await db).transaction(store, mode);
+    const request = work(transaction.objectStore(store));
+    return new Promise((done, failed) => {
+      transaction.oncomplete = () => done(request.result);
+      transaction.onerror = transaction.onabort = () => failed(transaction.error);
+    });
+  }
+
+  let samples;
+  async function documents() {
+    const { pickFields } = await reader;
+    samples ??= window.DEMO.map(d => ({ ...d, extraction: { fields: pickFields(d.pieces) } }));
+    const [uploads, reviews] = await Promise.all(
+      ["uploads", "reviews"].map(store => ask(store, "readonly", s => s.getAll())));
+    const newest = uploads.sort((a, b) => b.added - a.added);
+    return [...newest, ...samples].map(d => {
+      const last = reviews.find(r => r.document === d.id) ?? null;
+      return {
+        ...d, pieces: undefined, state: "done", last_error: null, review: "needs_review",
+        reason: "read by simple rules, so a person checks it", reviewed: Boolean(last), last_review: last,
+      };
+    });
+  }
+
+  async function upload(file) {
+    const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+    const id = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
+    if (await ask("uploads", "readonly", s => s.get(id))) return reply({ id, created: false });
+    const say = text => { document.getElementById("message").textContent = `${file.name}: ${text}`; };
+    say("Reading");
+    try {
+      const { images, fields } = await (await reader).read(file, say);
+      await ask("uploads", "readwrite", s => s.put({
+        id, filename: file.name, added: Date.now(), images, pages: images.length, extraction: { fields },
+      }));
+      return reply({ id, created: true }, 202);
+    } catch (error) {
+      console.warn(error);
+      return reply({ detail: error.message || "This file could not be read." }, 415);
     }
-    return found;
+  }
+
+  async function review(doc, body) {
+    const { values, problems } = (await reader).clean(body.values);
+    if (Object.keys(problems).length) return reply({ detail: { fields: problems } }, 422);
+    if ((doc.last_review?.id ?? null) !== body.last_review) return reply({ detail: "Changed in another tab." }, 409);
+    const id = (doc.last_review?.id ?? 0) + 1;
+    await ask("reviews", "readwrite", s => s.put({ document: doc.id, id, fields: values, seconds: body.seconds }));
+    return reply({ id }, 201);
   }
 
   window.fetch = async (url, options = {}) => {
-    const reviews = load();
-    const waiting = docs.filter(d => d.review === "needs_review" && !reviews[d.id]);
-    if (url === "documents") return reply(docs.map(doc));
-    if (url === "reviews/waiting") return reply(waiting.map(d => d.id));
-    if (url === "statistics") return reply({
-      read: docs.length, approved: docs.filter(d => d.review === "approved").length,
-      waiting: waiting.length, reviewed: Object.keys(reviews).length, median_review_seconds: null,
-    });
-    const [, id, , rest] = url.match(/^documents\/([^/]+)(\/(.*))?$/) ?? [];
-    const found = docs.find(d => d.id === id);
-    if (!found) return reply({ detail: "No such document." }, 404);
-    if (rest?.startsWith("pages/")) return reply({}, 200, { "x-page-count": String(found.pages) });
-    if (rest === "review" && options.method === "POST") {
-      const { values } = JSON.parse(options.body);
-      const fields = problems(values);
-      if (Object.keys(fields).length) return reply({ detail: { fields } }, 422);
-      reviews[id] = { id: (reviews[id]?.id ?? 0) + 1, fields: values };
-      sessionStorage.setItem("reviews", JSON.stringify(reviews));
-      return reply({ id: reviews[id].id }, 201);
+    if (url === "documents" && options.method === "POST") return upload(options.body.get("file"));
+    const all = await documents();
+    const waiting = all.filter(d => !d.reviewed);
+    if (url === "documents") return reply(all);
+    if (url === "reviews/waiting") return reply(waiting.map(d => d.id).reverse());
+    if (url === "statistics") {
+      const times = all.filter(d => d.reviewed).map(d => d.last_review.seconds).sort((a, b) => a - b);
+      return reply({
+        read: all.length, approved: 0, waiting: waiting.length, reviewed: times.length,
+        median_review_seconds: times[Math.floor(times.length / 2)] ?? null,
+      });
     }
-    return reply(doc(found));
+    const [, id, action] = url.match(/^documents\/([^/]+)(?:\/(.*))?$/) ?? [];
+    const doc = all.find(d => d.id === id);
+    if (!doc) return reply({ detail: "This invoice is not in this browser." }, 404);
+    if (action === "review") return review(doc, JSON.parse(options.body));
+    if (action?.startsWith("pages/")) {
+      const image = doc.images ? doc.images[parseInt(action.slice(6))] : await (await serverFetch(url)).blob();
+      return new Response(image, { headers: { "x-page-count": String(doc.pages) } });
+    }
+    return reply(doc);
   };
+
+  async function download(format) {
+    const names = Object.keys(window.DEMO.length ? (await documents())[0].extraction.fields : {});
+    const rows = (await documents()).filter(d => d.reviewed)
+      .map(d => ({ id: d.id, file: d.filename, checked_by: "person", ...Object.fromEntries(names.map(n => [n, d.last_review.fields[n]])) }));
+    // Spreadsheets must not run text taken from an invoice as a formula.
+    const cell = v => {
+      const text = /^[=+\-@\t\r]/.test(v ?? "") && !/^-\d+(\.\d+)?$/.test(v) ? `'${v}` : v ?? "";
+      return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+    };
+    const text = format === "json" ? JSON.stringify(rows, null, 2)
+      : [["id", "file", "checked_by", ...names], ...rows.map(Object.values)].map(r => r.map(cell).join(",")).join("\r\n") + "\r\n";
+    const link = Object.assign(document.createElement("a"), {
+      href: URL.createObjectURL(new Blob([text], { type: format === "json" ? "application/json" : "text/csv" })), download: `invoices.${format}`,
+    });
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  }
 
   document.addEventListener("DOMContentLoaded", () => {
     const add = document.querySelector(".add");
-    if (!add) return;
-    document.head.append(Object.assign(document.createElement("style"), {
-      textContent: ".add, #export { display: none !important; }",
-    }));
-    const note = document.createElement("p");
-    note.textContent = "This demo uses made-up invoices. Reviews stay in this browser tab, "
-      + "and uploading needs the full version. ";
-    note.append(Object.assign(document.createElement("a"), {
-      href: "https://github.com/bishnoimukesh/invoice-extraction-pipeline", textContent: "See the code",
-    }), ".");
+    if (!add) return;  // Only the list page needs changes.
+    document.querySelectorAll("#export a").forEach(link => {
+      link.onclick = event => { event.preventDefault(); download(link.href.includes("csv") ? "csv" : "json"); };
+    });
+    const el = (tag, props) => Object.assign(document.createElement(tag), props);
+    const note = el("p", { textContent: "This demo runs in your browser. Files you add are never sent anywhere. "
+      + "It reads them with simple rules, so expect mistakes to correct; the full version uses an AI model. " });
+    note.append(el("a", { href: "https://github.com/bishnoimukesh/invoice-extraction-pipeline", textContent: "See the code" }), ".");
     add.before(note);
+    const again = el("button", { textContent: "Start over", title: "Removes your files and reviews from this browser" });
+    again.onclick = async () => {
+      await Promise.all(["uploads", "reviews"].map(store => ask(store, "readwrite", s => s.clear())));
+      location.reload();
+    };
+    document.getElementById("export").after(again);
   });
 })();

@@ -31,7 +31,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
 
     if args.command == "demo":
-        demo.build(args.invoices, build(config.extractor), args.out)
+        demo.build(args.invoices, args.out)
         return 0
     if args.command == "api":
         uvicorn.run(create_app(config), host=args.host, port=args.port)

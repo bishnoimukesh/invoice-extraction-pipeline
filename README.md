@@ -7,7 +7,9 @@ when its measured chance of being correct is high enough, and to send the rest t
 scoring is built but not trained yet, so for now a person checks every invoice.
 
 **[Try the review screen](https://bishnoimukesh.github.io/invoice-extraction-pipeline/demo/)** in
-your browser, with made-up invoices. Nothing you type leaves the page.
+your browser, with made-up invoices or your own. Files you add never leave your computer. The demo
+reads them with simple rules, not with the AI model, and reads clean invoices far better than poor
+scans.
 
 ## Benchmark
 
@@ -133,7 +135,8 @@ Every review is kept beside the machine's own result, which is never changed. If
 the same invoice, the second one to save is told, and nothing is overwritten. Finished invoices can
 be downloaded as CSV or JSON.
 
-The public demo in [`demo/`](demo) is the same screen with saved results and no server. After
+The public demo in [`demo/`](demo) is the same screen without a server. It uses [PDF.js](https://mozilla.github.io/pdf.js/) 6.5.438
+and [Tesseract.js](https://github.com/naptha/tesseract.js) 7.0.0, both Apache 2.0, from `demo/lib`. After
 changing the screen, rebuild it from generated invoices only:
 
 ```bash

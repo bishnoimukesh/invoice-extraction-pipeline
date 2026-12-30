@@ -55,7 +55,7 @@ def create_app(config: Config | None = None) -> FastAPI:
         return Response(text, media_type=media_type, headers={
             "Content-Security-Policy":
                 "default-src 'none'; script-src 'unsafe-inline'; "
-                "style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; "
+                "style-src 'self' 'unsafe-inline'; img-src 'self' blob:; connect-src 'self'; "
                 "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
             "X-Content-Type-Options": "nosniff",
         })

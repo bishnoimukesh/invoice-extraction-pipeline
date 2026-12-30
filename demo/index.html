@@ -53,7 +53,7 @@
       last = now;
       const time = stats.median_review_seconds;
       $("summary").textContent = stats.read ? `${stats.read} read, ${stats.approved} approved without a person, ${stats.waiting} waiting for review.`
-        + (time == null ? "" : ` A review usually takes ${Math.round(time)} seconds.`) : "Add an invoice to start.";
+        + (time == null ? "" : ` A review usually takes ${Math.max(1, Math.round(time))} seconds.`) : "Add an invoice to start.";
       $("start").hidden = !stats.waiting;
       $("export").hidden = !(stats.approved + stats.reviewed);
       $("rows").replaceChildren(...docs.map(d => {
