@@ -133,6 +133,8 @@ class OpenModelExtractor:
         self.name = f"open/{model}"
         self.model = model
         self.retry_seconds = retry_seconds
+        # Smaller pages are read faster on machines without a graphics card.
+        self.max_edge = int(os.environ.get("OPEN_MODEL_MAX_EDGE", pages.MAX_EDGE))
         key = os.environ.get("OPEN_MODEL_KEY")
         self.client = httpx2.Client(
             base_url=url or os.environ.get("OPEN_MODEL_URL", "http://127.0.0.1:11434/v1/"),
@@ -164,12 +166,12 @@ class OpenModelExtractor:
         return reply.json()
 
     def __call__(self, path: Path) -> Extraction:
-        content = [
-            {"type": "image_url", "image_url": {
-                "url": "data:image/png;base64," + pages.to_block(p)["source"]["data"]
-            }}
-            for p in pages.render(path)
-        ]
+        content = []
+        for page in pages.render(path):
+            page.thumbnail((self.max_edge, self.max_edge))
+            data = pages.to_block(page)["source"]["data"]
+            url = f"data:image/png;base64,{data}"
+            content.append({"type": "image_url", "image_url": {"url": url}})
         content.append({"type": "text", "text": "Extract the header fields of this invoice."})
         started = time.perf_counter()
         reply = self._ask({

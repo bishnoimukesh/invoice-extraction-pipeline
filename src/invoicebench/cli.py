@@ -6,7 +6,7 @@ from pathlib import Path
 
 import anthropic
 
-from . import dataset, fatura, generate
+from . import calibrate, cord, dataset, degrade, fatura, generate
 from .extract import ModelUnavailable, build
 from .run import Budget, run
 from .schema import FIELD_KINDS
@@ -69,6 +69,24 @@ def main(argv: list[str] | None = None) -> int:
     imp.add_argument("root", type=Path)
     imp.add_argument("--held-out", action="store_true", help="the ten layouts kept for final tests")
     imp.add_argument("--per-layout", type=int, default=5)
+    receipts = commands.add_parser("import-cord", help="convert CORD receipts")
+    receipts.add_argument("root", type=Path)
+    receipts.add_argument("files", type=Path, nargs="+", help="the parquet files")
+    receipts.add_argument("--count", type=int, default=200)
+    worse = commands.add_parser("degrade", help="make a copy that looks like poor scans")
+    worse.add_argument("source", type=Path)
+    worse.add_argument("root", type=Path)
+    build_facts = commands.add_parser("evidence", help="collect evidence for saved results")
+    build_facts.add_argument("root", type=Path, help="the dataset the results came from")
+    build_facts.add_argument("results", type=Path)
+    build_facts.add_argument("--model", required=True, help="result file name without .jsonl")
+    build_facts.add_argument("--second", help="another model's file name, as the second read")
+    build_facts.add_argument("--out", type=Path, required=True)
+    learn = commands.add_parser("calibrate", help="train the confidence model and test it")
+    learn.add_argument("dev", type=Path)
+    learn.add_argument("test", type=Path)
+    learn.add_argument("--target", type=float, default=0.99)
+    learn.add_argument("--out", type=Path, required=True)
     bench = commands.add_parser("run", help="measure accuracy and cost for each model")
     bench.add_argument("root", type=Path)
     bench.add_argument("--models", nargs="+", default=["rules"],
@@ -94,6 +112,30 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Wrote {count} invoices to {args.root}")
         return 0
 
+    if args.command == "import-cord":
+        print(f"Wrote {cord.convert(args.files, args.root, args.count)} receipts to {args.root}")
+        return 0
+    if args.command == "degrade":
+        print(f"Wrote {degrade.degrade(args.source, args.root)} invoices to {args.root}")
+        return 0
+    if args.command == "evidence":
+        second = calibrate.load_results(args.results, args.second) if args.second else None
+        first = calibrate.load_results(args.results, args.model)
+        examples = calibrate.build_examples(args.root, first, second)
+        calibrate.save_examples(examples, args.out)
+        wrong = sum(not e.correct for e in examples)
+        print(f"Wrote {len(examples)} examples, {wrong} of them wrong, to {args.out}")
+        return 0
+    if args.command == "calibrate":
+        dev, test = calibrate.load_examples(args.dev), calibrate.load_examples(args.test)
+        if shared := {e.group for e in dev} & {e.group for e in test}:
+            parser.error(f"these layouts are in both sets: {sorted(shared)}")
+        model = calibrate.fit(dev, args.target)
+        model.trained_on = args.dev.name
+        model.save(args.out)
+        print(f"Threshold: {model.threshold}\n")
+        print(calibrate.table(calibrate.compare(dev, test, args.target)))
+        return 0
     if args.command == "report":
         print(report(merge(args.folder)))
         return 0
