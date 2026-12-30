@@ -19,7 +19,7 @@ def url():
     with psycopg.connect(URL, autocommit=True) as conn:
         if not conn.info.dbname.endswith("_test"):
             pytest.fail("the test database name must end in _test")
-        conn.execute("DROP TABLE IF EXISTS extractions, attempts, jobs, documents")
+        conn.execute("DROP TABLE IF EXISTS reviews, extractions, attempts, jobs, documents")
         queue.migrate(conn)
     return URL
 

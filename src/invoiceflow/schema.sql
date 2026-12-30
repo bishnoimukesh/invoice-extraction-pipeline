@@ -49,3 +49,15 @@ CREATE TABLE IF NOT EXISTS extractions (
 -- Databases made before review existed.
 ALTER TABLE extractions ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'needs_review';
 ALTER TABLE extractions ADD COLUMN IF NOT EXISTS reason text NOT NULL DEFAULT 'made before scoring';
+
+-- What a person decided. The machine's own output is never changed, so the two can be compared.
+-- A document can be reviewed again; the newest review counts.
+CREATE TABLE IF NOT EXISTS reviews (
+    id bigserial PRIMARY KEY,
+    job_id bigint NOT NULL REFERENCES jobs (id),
+    fields jsonb NOT NULL,
+    changed text[] NOT NULL,
+    seconds double precision,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS reviews_by_job ON reviews (job_id, id DESC);

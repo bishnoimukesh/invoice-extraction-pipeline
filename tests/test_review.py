@@ -1,0 +1,104 @@
+import csv
+import io
+
+import pytest
+from fastapi.testclient import TestClient
+
+from invoicebench.extract import Extraction
+from invoicebench.generate import generate
+from invoicebench.schema import FIELD_KINDS
+from invoiceflow import queue, review
+from invoiceflow.api import create_app
+from invoiceflow.config import Config
+from invoiceflow.judge import Verdict
+
+MACHINE = {
+    "invoice_number": "A-1", "issue_date": "2024-03-05", "due_date": None,
+    "vendor_name": "=HYPERLINK(1)", "buyer_name": "Orchard", "currency": "EUR",
+    "subtotal": "100.00", "tax": "20.00", "total": "125.00",
+}
+RIGHT = {**MACHINE, "total": "1.120,00 €", "due_date": "25/03/2024"}
+
+
+@pytest.fixture
+def client(url, storage):
+    with TestClient(create_app(Config(database_url=url, storage=storage.root))) as client:
+        yield client
+
+
+@pytest.fixture
+def finished(conn, client, tmp_path):
+    """Upload an invoice and save a machine result for it."""
+    generate(tmp_path / "gen", 3)
+
+    def make(i, status="needs_review"):
+        pdf = (tmp_path / "gen" / f"gen-{i:05d}.pdf").read_bytes()
+        document = client.post("/documents", files={"file": (f"{i}.pdf", pdf)}).json()["id"]
+        fields = {name: {"value": value} for name, value in MACHINE.items()}
+        job = queue.claim(conn, "m", 60)
+        result = Extraction(values=MACHINE)
+        assert queue.finish(conn, job, "m", result, Verdict(fields, status, "test"))
+        return document
+
+    return make
+
+
+def send(client, document, values=RIGHT, last_review=None):
+    body = {"values": values, "last_review": last_review, "seconds": 12.5}
+    return client.post(f"/documents/{document}/review", json=body)
+
+
+def test_a_review_is_saved_beside_the_machine_result(client, finished):
+    first, second = finished(0), finished(1)
+    assert client.get("/reviews/waiting").json() == [first, second]
+    assert send(client, first).status_code == 201
+    assert client.get("/reviews/waiting").json() == [second]
+    detail = client.get(f"/documents/{first}").json()
+    assert detail["last_review"]["fields"]["total"] == "1120.00"
+    assert detail["last_review"]["fields"]["due_date"] == "2024-03-25"
+    assert detail["last_review"]["changed"] == ["due_date", "total"]
+    assert detail["extraction"]["fields"]["total"]["value"] == "125.00"
+    stats = client.get("/statistics").json()
+    assert stats == {"read": 2, "approved": 0, "waiting": 1, "reviewed": 1,
+                     "median_review_seconds": 12.5}
+
+
+def test_two_people_cannot_overwrite_each_other(client, finished):
+    document = finished(0)
+    saved = send(client, document).json()["id"]
+    assert send(client, document).status_code == 409
+    assert send(client, document, last_review=saved).status_code == 201
+
+
+@pytest.mark.parametrize("field,value", [
+    ("total", "about 5"), ("issue_date", "03/04/2024"), ("currency", "euros"),
+    ("vendor_name", "x" * 301), ("surprise", "1"),
+])
+def test_unclear_values_are_refused_with_a_reason(client, finished, field, value):
+    reply = send(client, finished(0), {**RIGHT, field: value})
+    assert reply.status_code == 422 and list(reply.json()["detail"]["fields"]) == [field]
+
+
+def test_a_missing_field_is_not_taken_as_empty():
+    with pytest.raises(review.Invalid) as e:
+        review.clean({})
+    assert e.value.problems.keys() == FIELD_KINDS.keys()
+
+
+def test_export_has_only_finished_invoices_and_no_formulas(client, finished):
+    finished(0)
+    approved, reviewed = finished(1, "approved"), finished(2)
+    send(client, reviewed)
+    rows = client.get("/export").json()
+    assert [(r["id"], r["checked_by"], r["total"]) for r in rows] == [
+        (approved, "confidence score", "125.00"), (reviewed, "person", "1120.00"),
+    ]
+    table = list(csv.DictReader(io.StringIO(client.get("/export?format=csv").text)))
+    assert len(table) == 2 and table[0]["vendor_name"] == "'=HYPERLINK(1)"
+
+
+def test_page_images(client, finished):
+    document = finished(0)
+    image = client.get(f"/documents/{document}/pages/0")
+    assert image.content.startswith(b"\x89PNG") and image.headers["x-page-count"] == "1"
+    assert client.get(f"/documents/{document}/pages/1").status_code == 404
