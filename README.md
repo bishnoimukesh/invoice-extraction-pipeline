@@ -30,6 +30,16 @@ uv run invoicebench run data/generated --max-cost 1 --out runs/claude `
   --models rules claude-haiku-5-5 claude-sonnet-5-6 claude-opus-5-6
 ```
 
+### Free open models
+
+`open/<model>` uses any server that speaks the OpenAI chat format. By default that is
+[Ollama](https://ollama.com) on the same computer; set `OPEN_MODEL_URL` and, if needed,
+`OPEN_MODEL_KEY` to use another. The pipeline accepts the same names through `EXTRACTOR`.
+
+Nothing has to be installed to measure them: the
+[benchmark workflow](.github/workflows/benchmark.yml) runs the models on GitHub's own machines,
+without any key. Start it from the Actions tab.
+
 ### Public invoices
 
 [FATURA](https://zenodo.org/records/8261508) has 10,000 generated invoices in 50 layouts

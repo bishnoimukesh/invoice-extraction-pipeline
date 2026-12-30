@@ -1,0 +1,75 @@
+# Measures free open models on public invoices, on GitHub's machines. It uses no keys.
+name: benchmark
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: How many invoices to read
+        default: "40"
+permissions:
+  contents: read
+jobs:
+  data:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --locked --no-dev
+      - name: Download FATURA (CC BY 4.0, https://zenodo.org/records/8261508)
+        run: |
+          curl -fsSL --retry 5 -o fatura.zip "https://zenodo.org/records/8261508/files/FATURA.zip?download=1"
+          echo "a25c4f9292630f94774e0ca29d121e82  fatura.zip" | md5sum --check
+          mkdir source && unzip -q fatura.zip -d source
+          uv run --no-sync invoicebench import-fatura source/invoices_dataset_final data/fatura-dev
+      - uses: actions/upload-artifact@v4
+        with: { name: data, path: data/fatura-dev, retention-days: 5 }
+  measure:
+    needs: data
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ["qwen3-vl:2b-instruct", "qwen3-vl:4b-instruct", "qwen3.5:4b"]
+        part: [1, 2, 3, 4]
+    env:
+      MODEL: ${{ matrix.model }}
+      PART: ${{ matrix.part }}
+      LIMIT: ${{ inputs.limit }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --locked --no-dev
+      - uses: actions/download-artifact@v4
+        with: { name: data, path: data/fatura-dev }
+      - name: Start the model
+        run: |
+          docker run -d --name ollama -p 127.0.0.1:11434:11434 \
+            -e OLLAMA_CONTEXT_LENGTH=8192 -e OLLAMA_NUM_PARALLEL=1 ollama/ollama
+          for _ in $(seq 30); do docker exec ollama ollama list >/dev/null 2>&1 && break; sleep 1; done
+          docker exec ollama ollama pull "$MODEL" >/dev/null 2>&1
+          docker exec ollama ollama --version
+          docker exec ollama ollama list
+      - run: >
+          uv run --no-sync invoicebench run data/fatura-dev --models "open/$MODEL"
+          --limit "$LIMIT" --part "$PART/4" --workers 1 --out "runs/$PART"
+      - name: Show failures
+        if: always()
+        run: jq -r 'select(.error) | "\(.id) \(.error)"' runs/*/*.jsonl || docker logs --tail 40 ollama
+      - id: name
+        if: always()
+        run: echo "name=result-${MODEL//:/-}-$PART" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "${{ steps.name.outputs.name }}", path: runs }
+  report:
+    needs: measure
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --locked --no-dev
+      - uses: actions/download-artifact@v4
+        with: { pattern: result-*, path: results }
+      - run: uv run --no-sync invoicebench report results | tee -a "$GITHUB_STEP_SUMMARY"
