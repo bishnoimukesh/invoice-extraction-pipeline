@@ -5,7 +5,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from invoicebench.extract import Extraction
+from invoicebench.extract import Extraction, RulesExtractor
 from invoicebench.generate import generate
 from invoicebench.schema import FIELD_KINDS
 from invoiceflow import queue, review
@@ -116,8 +116,7 @@ def test_pages_load_and_cannot_be_framed(client, path):
 def test_a_worker_can_start_before_the_api(url, storage):
     with psycopg.connect(url, autocommit=True) as conn:
         conn.execute("DROP TABLE reviews, extractions, attempts, jobs, documents CASCADE")
-        early = Worker(url, storage, lambda path: None)
-        early.extractor.name = "m"
+        early = Worker(url, storage, RulesExtractor())
         early.stop.set()
         early.run()
         assert review.statistics(conn)["read"] == 0
