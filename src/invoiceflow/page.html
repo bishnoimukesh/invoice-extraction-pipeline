@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Invoice pipeline</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; }
+  table { width: 100%; border-collapse: collapse; margin-top: 1.5rem; }
+  th, td { text-align: left; padding: .5rem; border-bottom: 1px solid #8884; overflow-wrap: anywhere; }
+  tbody button { background: none; border: 0; padding: 0; font: inherit; color: LinkText; cursor: pointer; text-align: left; }
+  #detail:empty { display: none; }
+</style>
+<h1>Invoice pipeline</h1>
+<label>Add invoices (PDF, PNG or JPEG, up to 20 MB each)<br>
+  <input id="files" type="file" multiple accept=".pdf,.png,.jpg,.jpeg"></label>
+<p id="message" role="status"></p>
+<table>
+  <thead><tr><th>File</th><th>State</th><th>Attempts</th><th>Note</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+<section id="detail" aria-live="polite"></section>
+<script>
+  const $ = id => document.getElementById(id);
+  // File names and extracted text are untrusted, so they are only ever set as text.
+  const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text ?? "" });
+  const row = cells => { const tr = el("tr"); tr.append(...cells); return tr; };
+  let last = "";
+
+  async function refresh() {
+    try {
+      const response = await fetch("documents");
+      if (!response.ok) throw new Error();
+      const docs = await response.json();
+      const now = JSON.stringify(docs);
+      if (now === last) return;  // Leave the table alone so keyboard focus is kept.
+      last = now;
+      $("rows").replaceChildren(...docs.map(d => {
+        const open = el("button", d.filename);
+        open.onclick = () => show(d.id);
+        const name = el("td");
+        name.append(open);
+        return row([name, el("td", d.state), el("td", d.attempts), el("td", d.last_error)]);
+      }));
+    } catch { $("message").textContent = "Cannot reach the server. Trying again."; }
+  }
+
+  async function show(id) {
+    const d = await (await fetch(`documents/${id}`)).json();
+    const table = el("table");
+    for (const [name, field] of Object.entries(d.extraction?.fields ?? {}))
+      table.append(row([el("th", name.replaceAll("_", " ")), el("td", field.value ?? "not found")]));
+    $("detail").replaceChildren(el("h2", d.filename),
+      d.extraction ? table : el("p", d.last_error ?? "No result yet."));
+    $("detail").scrollIntoView({ behavior: "smooth" });
+  }
+
+  $("files").onchange = async event => {
+    const notes = [];
+    for (const file of event.target.files) {
+      const body = new FormData();
+      body.append("file", file);
+      try {
+        const response = await fetch("documents", { method: "POST", body });
+        const reply = await response.json();
+        notes.push(`${file.name}: ${!response.ok ? reply.detail : reply.created ? "added" : "already uploaded"}`);
+      } catch { notes.push(`${file.name}: upload failed`); }
+      $("message").textContent = notes.join(". ");
+    }
+    event.target.value = "";
+    refresh();
+  };
+  refresh();
+  setInterval(refresh, 2000);
+</script>
+</html>
