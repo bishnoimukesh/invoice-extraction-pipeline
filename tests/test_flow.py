@@ -242,6 +242,30 @@ def test_only_trusted_invoices_skip_review(
     assert one(conn, "SELECT sum(cost_usd) FROM attempts") == pytest.approx(0.02)
 
 
+@pytest.mark.parametrize("amounts,error,reason", [
+    (["100.00", "20"], None, "above the threshold"),
+    (["100.00"], None, "doubtful: line items"),
+    (None, "stopped: length", "doubtful: line items"),
+])
+def test_line_items_are_trusted_only_when_they_add_up(
+    conn, url, storage, tmp_path, amounts, error, reason
+):
+    generate(tmp_path / "gen", 1)
+    pdf = (tmp_path / "gen" / "gen-00000.pdf").read_bytes()
+    queue.submit(conn, storage.save(pdf, ".pdf"), "a.pdf", ".pdf", len(pdf))
+    values = {**dict.fromkeys(FIELD_KINDS), "total": "120.00"}
+    first, second = (Script(Extraction(values=values)) for _ in range(2))
+    rows = amounts and [
+        {"description": "Tea", "quantity": None, "unit_price": None, "amount": a} for a in amounts
+    ]
+    first.items = lambda path: (rows, error, 1.0)
+    judge = Judge(trusting(0.9), "script", "script", audit_share=0)
+    drain(worker(url, storage, first, judge=judge, second=second, line_items=True), conn)
+    saved = conn.execute("SELECT reason, items FROM extractions").fetchone()
+    assert reason in saved[0] and saved[1]["error"] == error
+    assert len(saved[1]["rows"]) == len(amounts or [])
+
+
 def test_bad_uploads_are_refused(client, conn):
     assert client.post("/documents", files={"file": ("a.pdf", b"<html>")}).status_code == 415
     big = b"%PDF-" + bytes(MAX_BYTES)

@@ -8,6 +8,7 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project
 COPY README.md ./
 COPY src ./src
+COPY models ./models
 RUN uv sync --locked --no-dev --no-editable \
     && useradd --create-home app && mkdir -p /files && chown app /files
 USER app

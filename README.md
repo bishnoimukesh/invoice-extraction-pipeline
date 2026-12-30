@@ -158,6 +158,25 @@ Open http://127.0.0.1:8000 and upload invoices. API documentation is at `/docs`.
 yet, so it listens on this computer only. By default it uses the free rules, which read only PDFs
 that contain text.
 
+To use free models from [Ollama](https://ollama.com) on the same computer, put this in a file named
+`.env` next to `compose.yaml`, then start it again:
+
+```bash
+EXTRACTOR=open/qwen3-vl:4b-instruct
+SECOND_EXTRACTOR=open/qwen3-vl:2b-instruct
+CONFIDENCE_MODEL=models/cord-confidence.json
+LINE_ITEMS=1
+```
+
+### Line items
+
+With `LINE_ITEMS=1` the model reads the item table in a second request, so a long table cannot spoil
+the other fields. The rows have no confidence score. They are trusted only when they add up to the
+printed subtotal, or to the total when there is no subtotal. Otherwise a person checks them.
+
+The review screen shows whether the rows add up while they are edited. Rows can be corrected, added
+and removed.
+
 ### Review
 
 Moving between values marks where each one was read on the page. Doubtful values must be confirmed
@@ -172,7 +191,7 @@ one at a time before the invoice can be saved.
 
 Every review is kept beside the machine's own result, which is never changed. If two people open
 the same invoice, the second one to save is told, and nothing is overwritten. Finished invoices can
-be downloaded as CSV or JSON.
+be downloaded as CSV or JSON. Line items have a CSV file of their own.
 
 The public demo in [`demo/`](demo) is the same screen without a server. It uses [PDF.js](https://mozilla.github.io/pdf.js/) 6.5.438
 and [Tesseract.js](https://github.com/naptha/tesseract.js) 7.0.0, both Apache 2.0, from `demo/lib`. After

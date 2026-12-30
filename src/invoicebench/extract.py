@@ -49,6 +49,8 @@ class Extraction:
     seconds: float = 0.0
     input_tokens: int = 0
     output_tokens: int = 0
+    items: list[dict] | None = None  # Line items, when they were asked for.
+    items_error: str | None = None
 
 
 class ModelUnavailable(Exception):

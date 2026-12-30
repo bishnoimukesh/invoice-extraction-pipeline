@@ -5,6 +5,7 @@ import json
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -12,6 +13,7 @@ from rapidfuzz import fuzz
 
 from .dataset import Document
 from .normalize import canonical, money
+from .ocr import Line
 from .score import wilson
 
 SYSTEM = """You read the item table of an invoice or receipt.
@@ -46,6 +48,54 @@ def quantity(raw: str | None) -> str | None:
     found = re.fullmatch(r"\s*[xX]?\s*(\d+(?:[.,]\d+)?)\s*[xX]?\s*\w{0,3}\s*", raw or "")
     value = money(found.group(1)) if found else None
     return None if value is None else f"{value.normalize():f}"
+
+
+def standard(rows: list[dict]) -> list[dict]:
+    """Numbers in standard form where they can be understood, otherwise as they were read."""
+    def amount(raw: str | None) -> str | None:
+        value = money(raw) if raw else None
+        return raw if value is None else str(value)
+
+    return [
+        {
+            "description": row["description"],
+            "quantity": quantity(row["quantity"]) or row["quantity"],
+            "unit_price": amount(row["unit_price"]), "amount": amount(row["amount"]),
+        }
+        for row in rows
+    ]
+
+
+def adds_up(rows: list[dict], values: dict[str, str | None]) -> bool:
+    """Do the rows add up to the printed subtotal, or to the total when there is no subtotal?
+
+    A missing, extra or misread row nearly always breaks the sum.
+    """
+    amounts = [canonical("money", row["amount"]) for row in rows]
+    goal = canonical("money", values.get("subtotal") or values.get("total"))
+    if not amounts or not all(isinstance(a, Decimal) for a in [goal, *amounts]):
+        return False
+    return abs(sum(amounts) - goal) <= Decimal("0.02")
+
+
+def places(rows: list[dict], lines: list[Line]) -> list[Line | None]:
+    """The printed line of each row. A line is used once, because products can repeat."""
+    left, found = list(lines), []
+    for row in rows:
+        name = row["description"].casefold()
+
+        def rank(line: Line, name: str = name) -> tuple[bool, float]:
+            text = line.text.casefold()
+            whole = len(text) >= len(name) and fuzz.partial_ratio(name, text) >= 90
+            return whole, fuzz.ratio(name, text)
+
+        best = max(left, key=rank, default=None)
+        if best is not None and (rank(best)[0] or rank(best)[1] >= 70):
+            left.remove(best)
+            found.append(best)
+        else:
+            found.append(None)
+    return found
 
 
 def _same(label: dict, item: dict) -> bool:

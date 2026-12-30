@@ -19,10 +19,20 @@ from .storage import LocalStorage, detect
 MAX_BYTES = 20 * 1024 * 1024
 
 
+class Item(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    description: str | None = None
+    quantity: str | None = None
+    unit_price: str | None = None
+    amount: str | None = None
+
+
 class Review(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     values: dict[str, str | None]
+    items: list[Item] | None = Field(default=None, max_length=1000)
     last_review: int | None = Field(description="The review id seen when the page was opened")
     seconds: float | None = Field(default=None, ge=0, le=86400)
 
@@ -110,14 +120,14 @@ def create_app(config: Config | None = None) -> FastAPI:
             if row is None:
                 raise HTTPException(404, "No such document.")
             row["extraction"] = cur.execute(
-                "SELECT e.method, e.fields, e.created_at FROM extractions e "
+                "SELECT e.method, e.fields, e.items, e.created_at FROM extractions e "
                 "JOIN jobs j ON j.id = e.job_id WHERE j.document_id = %s", (document_id,)
             ).fetchone()
             if row["extraction"]:  # Postgres does not keep key order; show the usual order.
                 fields = row["extraction"]["fields"]
                 row["extraction"]["fields"] = {k: fields[k] for k in FIELD_KINDS if k in fields}
             row["last_review"] = cur.execute(
-                "SELECT r.id, r.fields, r.changed, r.created_at FROM reviews r "
+                "SELECT r.id, r.fields, r.items, r.changed, r.created_at FROM reviews r "
                 "JOIN jobs j ON j.id = r.job_id WHERE j.document_id = %s "
                 "ORDER BY r.id DESC LIMIT 1", (document_id,)
             ).fetchone()
@@ -157,7 +167,8 @@ def create_app(config: Config | None = None) -> FastAPI:
         try:
             with pool.connection() as conn:
                 saved = review.save(
-                    conn, document_id, body.values, body.last_review, body.seconds
+                    conn, document_id, body.values, body.last_review, body.seconds,
+                    None if body.items is None else [item.model_dump() for item in body.items],
                 )
         except review.Invalid as e:
             raise HTTPException(422, {"fields": e.problems}) from e
@@ -173,13 +184,18 @@ def create_app(config: Config | None = None) -> FastAPI:
             return review.statistics(conn)
 
     @app.get("/export", response_model=None)
-    def export(format: Literal["json", "csv"] = "json") -> list[dict] | Response:
+    def export(
+        format: Literal["json", "csv"] = "json",
+        what: Literal["invoices", "items"] = "invoices",
+    ) -> list[dict] | Response:
+        """JSON holds the line items inside each invoice. CSV has them in a file of their own."""
         with pool.connection() as conn:
             rows = review.finished(conn)
         if format == "json":
             return rows
-        return Response(review.to_csv(rows), media_type="text/csv; charset=utf-8", headers={
-            "Content-Disposition": 'attachment; filename="invoices.csv"',
+        table = review.items_to_csv(rows) if what == "items" else review.to_csv(rows)
+        return Response(table, media_type="text/csv; charset=utf-8", headers={
+            "Content-Disposition": f'attachment; filename="{what}.csv"',
         })
 
     @app.post("/documents/{document_id}/retry", status_code=202)

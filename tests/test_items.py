@@ -3,6 +3,7 @@ import json
 from invoicebench import cord, items
 from invoicebench.extract import OpenModelExtractor
 from invoicebench.generate import generate
+from invoicebench.ocr import Line
 
 
 def item(description, amount, quantity=None):
@@ -57,3 +58,20 @@ def test_report_counts_extra_rows_against_the_document():
     ]
     line = items.report({"m": rows}).splitlines()[-1]
     assert "| m | 3 | 66.7% | 66.7% | 33.3% (" in line and line.endswith("| 1 |")
+
+
+def test_adding_up_uses_the_subtotal_and_needs_every_amount():
+    rows = [item("Tea", "18,000"), item("Rice", "5000.00")]
+    assert items.adds_up(rows, {"subtotal": "23000", "total": "25300"})
+    assert items.adds_up(rows, {"subtotal": None, "total": "23000"})
+    assert not items.adds_up(rows, {"subtotal": "23100", "total": "23000"})
+    assert not items.adds_up([*rows, item("Free", None)], {"total": "23000"})
+    assert not items.adds_up([], {"total": "0"}) and not items.adds_up(rows, {})
+
+
+def test_repeated_products_point_to_different_lines():
+    lines = [Line(text, 0, [0, y, 1, y + 0.01], 1.0) for y, text in
+             enumerate(["1 ICE TEA 18.000", "Rice", "ICE TEA", "Total"])]
+    found = items.places([item(n, "1") for n in ("Ice tea", "Ice tea", "Rice", "Soup")], lines)
+    assert [line and line.text for line in found[2:]] == ["Rice", None]
+    assert {line.text for line in found[:2]} == {"1 ICE TEA 18.000", "ICE TEA"}

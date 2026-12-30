@@ -16,6 +16,7 @@ class Config:
     extractor: str = _env("EXTRACTOR", "rules")
     second_extractor: str = _env("SECOND_EXTRACTOR", "")
     confidence_model: str = _env("CONFIDENCE_MODEL", "")
+    line_items: bool = field(default_factory=lambda: os.environ.get("LINE_ITEMS", "") == "1")
     max_daily_cost_usd: float = field(
         default_factory=lambda: float(os.environ.get("MAX_DAILY_COST_USD", "1"))
     )

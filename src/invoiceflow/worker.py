@@ -21,13 +21,13 @@ class Worker:
     def __init__(
         self, database_url: str, storage: LocalStorage, extractor: Extractor,
         judge: Judge | None = None, second: Extractor | None = None,
-        daily_limit: float = 1.0, lease_seconds: float = 60.0, poll_seconds: float = 1.0,
-        retry_base: float = 2.0,
+        line_items: bool = False, daily_limit: float = 1.0, lease_seconds: float = 60.0,
+        poll_seconds: float = 1.0, retry_base: float = 2.0,
     ):
         self.url, self.storage, self.extractor = database_url, storage, extractor
         self.daily_limit, self.lease, self.poll = daily_limit, lease_seconds, poll_seconds
         self.retry_base = retry_base
-        self.second = second
+        self.second, self.line_items = second, line_items
         self.judge = judge or Judge(None, extractor.name, second and second.name)
         self.stop = threading.Event()
 
@@ -67,7 +67,11 @@ class Worker:
     def _read(self, path: Path) -> tuple[Extraction, Extraction | None]:
         """Read with both models. The cost of both is counted on the first result."""
         first = self.extractor(path)
-        if first.values is None or self.second is None:
+        if first.values is None:
+            return first, None
+        if self.line_items:  # If this fails, a person adds the rows.
+            first.items, first.items_error, _ = self.extractor.items(path)
+        if self.second is None:
             return first, None
         other = self.second(path)  # If this one fails, its evidence is simply unknown.
         first.cost_usd += other.cost_usd
