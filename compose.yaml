@@ -1,0 +1,41 @@
+# There is no login yet, so the page and the database are reachable from this computer only.
+x-app: &app
+  build: .
+  restart: unless-stopped
+  environment:
+    DATABASE_URL: postgresql://invoices:invoices@db:5432/invoices
+    STORAGE: /files
+    EXTRACTOR: ${EXTRACTOR:-rules}
+    MAX_DAILY_COST_USD: ${MAX_DAILY_COST_USD:-1}
+    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  volumes: ["files:/files"]
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: invoices
+      POSTGRES_PASSWORD: invoices
+      POSTGRES_DB: invoices
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U invoices -d invoices"]
+      interval: 2s
+      retries: 30
+  api:
+    <<: *app
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on: { db: { condition: service_healthy } }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 3s
+      retries: 20
+  worker:
+    <<: *app
+    command: ["invoiceflow", "worker"]
+    depends_on: { api: { condition: service_healthy } }
+
+volumes:
+  db:
+  files:
