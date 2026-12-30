@@ -1,6 +1,7 @@
 import csv
 import io
 
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
@@ -11,6 +12,7 @@ from invoiceflow import queue, review
 from invoiceflow.api import create_app
 from invoiceflow.config import Config
 from invoiceflow.judge import Verdict
+from invoiceflow.worker import Worker
 
 MACHINE = {
     "invoice_number": "A-1", "issue_date": "2024-03-05", "due_date": None,
@@ -102,3 +104,20 @@ def test_page_images(client, finished):
     image = client.get(f"/documents/{document}/pages/0")
     assert image.content.startswith(b"\x89PNG") and image.headers["x-page-count"] == "1"
     assert client.get(f"/documents/{document}/pages/1").status_code == 404
+
+
+@pytest.mark.parametrize("path", ["/", "/review", "/style.css"])
+def test_pages_load_and_cannot_be_framed(client, path):
+    reply = client.get(path)
+    assert reply.status_code == 200
+    assert "frame-ancestors 'none'" in reply.headers["content-security-policy"]
+
+
+def test_a_worker_can_start_before_the_api(url, storage):
+    with psycopg.connect(url, autocommit=True) as conn:
+        conn.execute("DROP TABLE reviews, extractions, attempts, jobs, documents CASCADE")
+        early = Worker(url, storage, lambda path: None)
+        early.extractor.name = "m"
+        early.stop.set()
+        early.run()
+        assert review.statistics(conn)["read"] == 0

@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Review invoice</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body { display: grid; grid-template-columns: minmax(0, 1fr) 27rem; height: 100vh; }
+  #pages { overflow: auto; padding: 1.5rem; }
+  .page { position: relative; max-width: 60rem; margin: 0 auto 1.5rem; background: #fff; }
+  .page img { display: block; width: 100%; }
+  #pen { position: absolute; background: var(--pen); mix-blend-mode: multiply; border-radius: 3px; pointer-events: none; }
+  @media (prefers-reduced-motion: no-preference) { #pen { transition: all .16s ease-out; } }
+  form { background: var(--sheet); display: flex; flex-direction: column; min-height: 0; }
+  header, footer { padding: 1rem 1.25rem; }
+  header p { margin: .25rem 0 0; color: var(--quiet); }
+  #fields { flex: 1; overflow: auto; padding: 0 1.25rem 1rem; }
+  .field { padding: .5rem .5rem .6rem .75rem; border-left: 5px solid transparent; }
+  .field.check { border-left-color: var(--pen); }
+  .field.done { border-left-color: var(--action); }
+  .field label { display: flex; justify-content: space-between; gap: 1rem; font-weight: 600; }
+  .field label span { font-weight: 400; color: var(--quiet); }
+  .field input { font: inherit; font-variant-numeric: tabular-nums; width: 100%; padding: .35rem .5rem; color: inherit; background: transparent; border: 1px solid var(--rule); border-radius: 4px; }
+  .field p { margin: .2rem 0 0; font-size: .875rem; color: var(--quiet); overflow-wrap: anywhere; }
+  .field .problem { color: var(--wrong); font-weight: 600; }
+  footer { border-top: 1px solid var(--rule); }
+  footer div { display: flex; gap: .75rem; align-items: center; }
+  footer a { margin-left: auto; }
+  footer p { margin: .6rem 0 0; font-size: .875rem; color: var(--quiet); }
+  #message { color: var(--ink); font-weight: 600; font-size: 1rem; }
+  #message:empty { display: none; }
+  #empty { grid-column: 1 / -1; place-self: center; text-align: center; padding: 2rem; }
+  @media (max-width: 52rem) {
+    body { display: block; height: auto; }
+    #pages { height: 45vh; padding: .75rem; }
+    #fields { overflow: visible; }
+    footer { position: sticky; bottom: 0; background: var(--sheet); }
+  }
+</style>
+<main id="pages" tabindex="-1" aria-label="Invoice pages"></main>
+<form id="form" novalidate hidden>
+  <header><h1 id="name"></h1><p id="why"></p></header>
+  <div id="fields"></div>
+  <footer>
+    <div><button class="main" id="save">Save review</button>
+      <button type="button" id="skip">Skip</button><a href=".">All invoices</a></div>
+    <p id="message" role="status"></p>
+    <p><kbd>Enter</kbd> confirms a value and moves on. <kbd>Esc</kbd> restores it.
+      <kbd>Ctrl+Enter</kbd> saves. <kbd>Alt+K</kbd> skips.</p>
+  </footer>
+</form>
+<section id="empty" hidden><h1>Nothing is waiting for review</h1>
+  <p><a href=".">See all invoices</a></p></section>
+<script>
+  const $ = id => document.getElementById(id);
+  // Everything from an invoice is untrusted, so it is only ever set as text or as a value.
+  const el = (tag, props = {}) => Object.assign(document.createElement(tag), props);
+  const pen = el("div", { id: "pen", hidden: true });
+  const skipped = new Set();
+  let current = null, fields = [], active = 0, since = 0, saving = false;
+
+  // Only the time the page is visible counts as review time.
+  const visibleTime = () => active + (document.hidden ? 0 : performance.now() - since);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) active += performance.now() - since; else since = performance.now();
+  });
+
+  async function get(url) {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error((await response.json()).detail);
+    return response;
+  }
+
+  async function next() {
+    const waiting = await (await get("reviews/waiting")).json();
+    let id = waiting.find(w => !skipped.has(w));
+    if (!id && waiting.length) { skipped.clear(); id = waiting[0]; }
+    if (id) return open(id, waiting.length);
+    history.replaceState(null, "", "review");
+    current = null;
+    $("form").hidden = $("pages").hidden = true;
+    $("empty").hidden = false;
+  }
+
+  async function open(id, waiting) {
+    const doc = await (await get(`documents/${id}`)).json();
+    if (!doc.extraction) throw new Error("This invoice has not been read yet.");
+    current = doc;
+    history.replaceState(null, "", `review?id=${id}`);
+    document.title = `Review ${doc.filename}`;
+    $("name").textContent = doc.filename;
+    const again = doc.last_review;
+    $("why").textContent = again ? "Already reviewed. Saving adds a new review."
+      : doc.review === "approved" ? "Approved by its confidence score."
+      : doc.reason === "random check" ? "Picked for a random check, so check every value."
+      : waiting ? `${waiting} waiting for review.` : "Waiting for review.";
+    $("message").textContent = "";
+    fields = Object.entries(doc.extraction.fields).map(([name, f]) =>
+      field(name, f, again?.fields[name] ?? (again ? null : f.value),
+        !again && doc.review !== "approved" && (!f.trusted || doc.reason === "random check")));
+    $("fields").replaceChildren(...fields.map(f => f.box));
+    $("empty").hidden = true;
+    $("form").hidden = $("pages").hidden = false;
+    active = 0; since = performance.now();
+    await showPages(id);
+    if (current !== doc) return;  // Skipped while the pages were loading.
+    (fields.find(f => f.check) ?? fields[0]).input.focus();
+  }
+
+  async function showPages(id) {
+    $("pages").replaceChildren();
+    const url = n => `documents/${id}/pages/${n}`;
+    const shown = current, first = await get(url(0));
+    await first.blob();
+    if (current !== shown) return;
+    const loaded = [];
+    for (let n = 0; n < Number(first.headers.get("x-page-count")); n++) {
+      const page = el("div", { className: "page" });
+      const image = el("img", { src: url(n), alt: `Page ${n + 1}` });
+      loaded.push(image.decode().catch(() => {}));
+      page.append(image);
+      $("pages").append(page);
+    }
+    await Promise.all(loaded);
+    $("pages").scrollTop = 0;
+  }
+
+  function field(name, machine, value, check) {
+    const box = el("div", { className: "field" + (check ? " check" : "") });
+    const input = el("input", { id: name, value: value ?? "", autocomplete: "off", spellcheck: false, placeholder: "Not on the invoice" });
+    const label = el("label", { htmlFor: name, textContent: name[0].toUpperCase() + name.slice(1).replaceAll("_", " ") });
+    const state = el("span");
+    label.append(state);
+    const note = el("p", { id: `${name}-note` });
+    const problem = el("p", { className: "problem", id: `${name}-problem` });
+    input.setAttribute("aria-describedby", `${name}-problem ${name}-note`);
+    const score = machine.confidence == null ? "" : `, ${Math.floor(machine.confidence * 100)}% sure`;
+    note.textContent = machine.place ? "" : machine.value ? "Could not find this text on the page." : "";
+    note.hidden = !note.textContent;
+    const f = { name, box, input, problem, machine, start: value ?? "", check, done: false };
+    f.draw = () => {
+      const changed = input.value !== f.start;
+      state.textContent = changed ? "Changed" : f.done ? "Confirmed" : check ? `Check${score}` : `Trusted${score}`;
+      if (!check && !changed && !machine.trusted) state.textContent = "";
+      box.classList.toggle("done", f.done);
+    };
+    input.onfocus = () => { mark(machine.place); input.select(); };
+    input.oninput = () => { f.done = false; problem.textContent = ""; f.draw(); };
+    box.append(label, input, problem, note);
+    f.draw();
+    return f;
+  }
+
+  function mark(place) {
+    const page = place && $("pages").children[place.page];
+    pen.hidden = !page;
+    if (!page) return;
+    const [left, top, right, bottom] = place.box;
+    page.append(pen);
+    const pad = .004;
+    Object.assign(pen.style, {
+      left: `${(left - pad) * 100}%`, top: `${(top - pad / 2) * 100}%`,
+      width: `${(right - left + 2 * pad) * 100}%`, height: `${(bottom - top + pad) * 100}%`,
+    });
+    // Scroll only the page area, and only when the mark is out of sight.
+    const area = $("pages").getBoundingClientRect(), sheet = page.getBoundingClientRect();
+    const y = sheet.top + top * sheet.height - area.top;
+    if (y < 40 || y > area.height - 80) $("pages").scrollTop += y - area.height / 3;
+  }
+
+  const unchecked = () => fields.find(f => f.check && !f.done);
+
+  async function save() {
+    if (saving || !current) return;
+    const left = unchecked();
+    if (left) {
+      const count = fields.filter(f => f.check && !f.done).length;
+      $("message").textContent = `${count} ${count === 1 ? "value" : "values"} still to confirm.`;
+      return left.input.focus();
+    }
+    saving = true;
+    let saved = false;
+    $("message").textContent = "Saving";
+    try {
+      const response = await fetch(`documents/${current.id}/review`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          values: Object.fromEntries(fields.map(f => [f.name, f.input.value.trim() || null])),
+          last_review: current.last_review?.id ?? null, seconds: visibleTime() / 1000,
+        }),
+      });
+      if (response.status === 422) {
+        const problems = (await response.json()).detail.fields ?? {};
+        for (const f of fields) f.problem.textContent = problems[f.name] ?? "";
+        $("message").textContent = "Some values need another look.";
+        return fields.find(f => problems[f.name])?.input.focus();
+      }
+      if (response.status === 409) {
+        $("message").textContent = "Someone else has just reviewed this invoice. Reload to see their values, or skip it.";
+        return;
+      }
+      if (!response.ok) throw new Error();
+      saved = true;
+    } catch { $("message").textContent = "The review was not saved. Check the connection and save again."; }
+    finally { saving = false; }
+    if (saved) leave();
+  }
+
+  function skip() {
+    if (saving || !current) return;
+    skipped.add(current.id);
+    leave();
+  }
+
+  function leave() {
+    current = null;  // Nothing can be saved until the next invoice is on screen.
+    next().catch(fail);
+  }
+
+  $("form").onsubmit = event => { event.preventDefault(); save(); };
+  $("skip").onclick = skip;
+  document.addEventListener("keydown", event => {
+    if (event.isComposing || $("form").hidden) return;
+    const f = fields.find(f => f.input === event.target);
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      if (event.repeat) return;
+      if (f) { f.done = true; f.draw(); }
+      save();
+    } else if (event.altKey && event.code === "KeyK") {
+      event.preventDefault(); skip();
+    } else if (f && event.key === "Enter") {
+      event.preventDefault();
+      if (event.repeat) return;  // Holding the key must not confirm everything.
+      f.done = true; f.draw();
+      const left = unchecked();
+      if (left) left.input.focus(); else $("save").focus();
+    } else if (f && event.key === "Escape") {
+      f.input.value = f.start; f.done = false; f.problem.textContent = ""; f.draw(); f.input.select();
+    }
+  });
+
+  function fail(error) {
+    $("form").hidden = $("pages").hidden = true;
+    $("empty").hidden = false;
+    $("empty").firstElementChild.textContent = "This invoice could not be opened";
+    $("empty").querySelector("a").before(`${error.message} `);
+  }
+  const id = new URLSearchParams(location.search).get("id");
+  (id ? open(id) : next()).catch(fail);
+</script>
+</html>

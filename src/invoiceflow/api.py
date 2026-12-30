@@ -5,7 +5,6 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, Query, Response, UploadFile
-from fastapi.responses import HTMLResponse
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, ConfigDict, Field
@@ -51,14 +50,31 @@ def create_app(config: Config | None = None) -> FastAPI:
 
     app = FastAPI(title="Invoice pipeline", lifespan=lifespan)
 
-    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
-    def page() -> HTMLResponse:
-        html = files("invoiceflow").joinpath("page.html").read_text(encoding="utf-8")
-        return HTMLResponse(html, headers={
+    def static(name: str, media_type: str) -> Response:
+        text = files("invoiceflow").joinpath(name).read_text(encoding="utf-8")
+        return Response(text, media_type=media_type, headers={
             "Content-Security-Policy":
-                "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-                "connect-src 'self'; frame-ancestors 'none'",
+                "default-src 'none'; script-src 'unsafe-inline'; "
+                "style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; "
+                "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            "X-Content-Type-Options": "nosniff",
         })
+
+    @app.get("/", include_in_schema=False)
+    def page() -> Response:
+        return static("page.html", "text/html")
+
+    @app.get("/review", include_in_schema=False)
+    def review_page() -> Response:
+        return static("review.html", "text/html")
+
+    @app.get("/style.css", include_in_schema=False)
+    def style() -> Response:
+        return static("style.css", "text/css")
+
+    @app.get("/favicon.ico", include_in_schema=False, status_code=204)
+    def no_icon() -> None:
+        """Browsers always ask; there is none."""
 
     @app.get("/health")
     def health() -> dict:

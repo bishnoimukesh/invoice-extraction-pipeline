@@ -1,0 +1,27 @@
+/* The highlighter pen is the one loud colour: it marks where a value was read. */
+:root {
+  color-scheme: light dark;
+  --desk: light-dark(#d9e2e4, #18242b);
+  --sheet: light-dark(#ffffff, #21313a);
+  --ink: light-dark(#17303d, #e4edf0);
+  --quiet: light-dark(#4b626d, #a3b7c0);
+  --rule: light-dark(#b4c4c9, #3d525d);
+  --pen: #ffe03d;
+  --action: light-dark(#0b5c74, #7fd0e6);
+  --on-action: light-dark(#ffffff, #0f2730);
+  --wrong: light-dark(#a3271b, #ff9d8f);
+  font: 1rem/1.5 "Segoe UI Variable Text", Seravek, "Gill Sans Nova", Ubuntu, "Segoe UI",
+    "Source Sans 3", sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--desk); color: var(--ink); }
+h1 { font-size: 1.5rem; font-weight: 600; line-height: 1.25; margin: 0; overflow-wrap: anywhere; }
+a { color: var(--action); }
+button, .button {
+  font: inherit; font-weight: 600; color: var(--action); background: none; cursor: pointer;
+  border: 1.5px solid currentColor; border-radius: 4px; padding: .4rem .9rem; text-decoration: none;
+}
+.main { background: var(--action); color: var(--on-action); border-color: var(--action); }
+:focus-visible { outline: 3px solid var(--action); outline-offset: 2px; }
+[hidden] { display: none !important; }
+kbd { font: inherit; font-weight: 600; }

@@ -2,58 +2,71 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Invoice pipeline</title>
+<title>Invoices</title>
+<link rel="stylesheet" href="style.css">
 <style>
-  :root { color-scheme: light dark; }
-  body { font: 16px/1.5 system-ui, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; }
-  table { width: 100%; border-collapse: collapse; margin-top: 1.5rem; }
-  th, td { text-align: left; padding: .5rem; border-bottom: 1px solid #8884; overflow-wrap: anywhere; }
-  tbody button { background: none; border: 0; padding: 0; font: inherit; color: LinkText; cursor: pointer; text-align: left; }
-  #detail:empty { display: none; }
+  main { max-width: 64rem; margin: 0 auto; padding: 2rem 1.25rem; }
+  header { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; justify-content: space-between; }
+  #summary { color: var(--quiet); margin: .5rem 0 1.5rem; }
+  .add { display: block; background: var(--sheet); padding: 1rem 1.25rem; border-radius: 4px; }
+  .add input { font: inherit; display: block; margin-top: .4rem; max-width: 100%; }
+  .scroll { overflow-x: auto; background: var(--sheet); margin-top: 1rem; border-radius: 4px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: .6rem 1.25rem; vertical-align: top; }
+  td { border-top: 1px solid var(--rule); overflow-wrap: anywhere; }
+  td:nth-child(3) { color: var(--quiet); }
+  .wait { background: linear-gradient(var(--pen), var(--pen)) 0 50% / 5px 70% no-repeat; }
 </style>
-<h1>Invoice pipeline</h1>
-<label>Add invoices (PDF, PNG or JPEG, up to 20 MB each)<br>
-  <input id="files" type="file" multiple accept=".pdf,.png,.jpg,.jpeg"></label>
-<p id="message" role="status"></p>
-<table>
-  <thead><tr><th>File</th><th>State</th><th>Result</th><th>Note</th></tr></thead>
-  <tbody id="rows"></tbody>
-</table>
-<section id="detail" aria-live="polite"></section>
+<main>
+  <header><h1>Invoices</h1><a class="button main" id="start" href="review" hidden>Review waiting invoices</a></header>
+  <p id="summary"></p>
+  <label class="add">Add invoices (PDF, PNG or JPEG, up to 20 MB each)
+    <input id="files" type="file" multiple accept=".pdf,.png,.jpg,.jpeg"></label>
+  <p id="message" role="status"></p>
+  <div class="scroll"><table>
+    <thead><tr><th>File</th><th>State</th><th>Why</th></tr></thead><tbody id="rows"></tbody>
+  </table></div>
+  <p id="export" hidden>Download finished invoices as <a href="export?format=csv">CSV</a> or <a href="export">JSON</a>.</p>
+</main>
 <script>
   const $ = id => document.getElementById(id);
   // File names and extracted text are untrusted, so they are only ever set as text.
-  const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text ?? "" });
-  const row = cells => { const tr = el("tr"); tr.append(...cells); return tr; };
+  const el = (tag, props = {}) => Object.assign(document.createElement(tag), props);
   let last = "";
+
+  function state(d) {
+    if (d.state !== "done") return { queued: "Waiting to be read", running: "Being read", failed: "Could not be read" }[d.state];
+    return d.reviewed ? "Reviewed" : d.review === "approved" ? "Approved" : "Needs review";
+  }
 
   async function refresh() {
     try {
-      const response = await fetch("documents");
-      if (!response.ok) throw new Error();
-      const docs = await response.json();
-      const now = JSON.stringify(docs);
+      const [docs, stats] = await Promise.all(["documents", "statistics"].map(async url => {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error();
+        return response.json();
+      }));
+      const now = JSON.stringify([docs, stats]);
       if (now === last) return;  // Leave the table alone so keyboard focus is kept.
       last = now;
+      const time = stats.median_review_seconds;
+      $("summary").textContent = stats.read ? `${stats.read} read, ${stats.approved} approved without a person, ${stats.waiting} waiting for review.`
+        + (time == null ? "" : ` A review usually takes ${Math.round(time)} seconds.`) : "Add an invoice to start.";
+      $("start").hidden = !stats.waiting;
+      $("export").hidden = !(stats.approved + stats.reviewed);
       $("rows").replaceChildren(...docs.map(d => {
-        const open = el("button", d.filename);
-        open.onclick = () => show(d.id);
-        const name = el("td");
-        name.append(open);
-        return row([name, el("td", d.state), el("td", d.review?.replace("_", " ")), el("td", d.last_error ?? d.reason)]);
+        const row = el("tr"), name = el("td"), result = el("td", { textContent: state(d) });
+        name.append(d.state === "done" ? el("a", { href: `review?id=${d.id}`, textContent: d.filename }) : d.filename);
+        if (d.state === "done" && d.review === "needs_review" && !d.reviewed) result.className = "wait";
+        if (d.state === "failed") {
+          const again = el("button", { textContent: "Read again" });
+          again.onclick = async () => { await fetch(`documents/${d.id}/retry`, { method: "POST" }); refresh(); };
+          result.append(el("br"), again);
+        }
+        row.append(name, result, el("td", { textContent: d.last_error ?? d.reason ?? "" }));
+        return row;
       }));
-    } catch { $("message").textContent = "Cannot reach the server. Trying again."; }
-  }
-
-  async function show(id) {
-    const d = await (await fetch(`documents/${id}`)).json();
-    const table = el("table");
-    for (const [name, field] of Object.entries(d.extraction?.fields ?? {}))
-      table.append(row([el("th", name.replaceAll("_", " ")), el("td", field.value ?? "not found"),
-        el("td", field.confidence == null ? "check" : `${field.trusted ? "trusted" : "check"} (${(field.confidence * 100).toFixed(0)}%)`)]));
-    $("detail").replaceChildren(el("h2", d.filename),
-      d.extraction ? table : el("p", d.last_error ?? "No result yet."));
-    $("detail").scrollIntoView({ behavior: "smooth" });
+    } catch { $("message").textContent = "Cannot reach the server. Trying again."; last = ""; }
   }
 
   $("files").onchange = async event => {
