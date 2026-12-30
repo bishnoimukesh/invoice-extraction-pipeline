@@ -7,7 +7,7 @@ from decimal import Decimal, InvalidOperation
 
 DATE_FORMATS = (
     "%Y-%m-%d", "%d %B %Y", "%d %b %Y", "%B %d, %Y", "%b %d, %Y",
-    "%d-%b-%Y", "%d-%B-%Y", "%d.%m.%Y",
+    "%d-%b-%Y", "%d-%B-%Y", "%d.%m.%Y", "%b %d,%Y", "%B %d,%Y",
 )
 SYMBOLS = {"$": "USD", "€": "EUR", "£": "GBP", "₹": "INR"}
 

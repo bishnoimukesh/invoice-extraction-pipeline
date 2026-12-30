@@ -14,11 +14,20 @@ dependencies = [
     "python-multipart>=0.0.37",
     "psycopg[binary,pool]>=3.3.11",
     "httpx2>=2.18.4",
+    "rapidocr>=3.10.1",
+    "onnxruntime>=1.32.0",
+    "scikit-learn>=1.9.1",
+    "rapidfuzz>=4.0.1",
 ]
 
 [project.scripts]
 invoicebench = "invoicebench.cli:main"
 invoiceflow = "invoiceflow.cli:main"
+
+[project.optional-dependencies]
+cord = [
+    "pyarrow>=27.0.0",
+]
 
 [dependency-groups]
 dev = [
