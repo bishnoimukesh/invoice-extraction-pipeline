@@ -3,8 +3,8 @@
 Reads invoices and returns structured data. The goal is to approve a field automatically only
 when its measured chance of being correct is high enough, and to send the rest to a person.
 
-**Status: step 2 of 6.** The benchmark and the job pipeline work. Confidence scoring and the
-review screen are not built yet.
+**Status: in progress.** The benchmark, the job pipeline and the review screen work. Confidence
+scoring is built but not trained yet, so for now a person checks every invoice.
 
 ## Benchmark
 
@@ -60,6 +60,38 @@ Two limits to know about:
   add up, so FATURA cannot be used to judge arithmetic checks.
 - Some printed fields have no label. Those are left out of the score, not counted as absent.
 
+### Public receipts
+
+[CORD](https://huggingface.co/datasets/naver-clova-ix/cord-v2) has photos of real receipts
+(CC BY 4.0). Only the subtotal, tax and total are used, because the other fields are not labelled.
+
+```bash
+uv sync --extra cord
+uv run --extra cord invoicebench import-cord data/cord-test path/to/test-*.parquet
+```
+
+`invoicebench degrade` makes clean invoices look like poor scans. Results on those are always
+named as simulated.
+
+## Confidence
+
+A model's own certainty is not trusted. For each value, the pipeline collects evidence that does
+not depend on the model that read it: whether separate text recognition finds the value on the
+page, whether a second model gives the same answer, and whether the amounts add up. A small
+logistic regression turns that evidence into the chance that the value is correct.
+
+```bash
+uv run invoicebench evidence DATA RESULTS --model MODEL --second SECOND --out dev.jsonl
+uv run invoicebench calibrate dev.jsonl test.jsonl --target 0.99 --out confidence.json \
+  --extractor open/MODEL --second open/SECOND
+```
+
+The approval threshold is chosen on development documents and tested on others.
+
+To use the result, set `EXTRACTOR`, `SECOND_EXTRACTOR` and `CONFIDENCE_MODEL`. A confidence model
+is ignored if it was made for other extractors. An invoice skips review only when every field is
+above the threshold, and 5% of those are still sent to a person, so confident mistakes are found.
+
 ## Results so far
 
 | Method | Data | Fields correct | Invoices fully correct |
@@ -82,7 +114,24 @@ Open http://127.0.0.1:8000 and upload invoices. API documentation is at `/docs`.
 yet, so it listens on this computer only. By default it uses the free rules, which read only PDFs
 that contain text.
 
-How it survives crashes:
+### Review
+
+Moving between values marks where each one was read on the page. Doubtful values must be confirmed
+one at a time before the invoice can be saved.
+
+| Key | Action |
+| --- | --- |
+| Enter | Confirm the value and go to the next doubtful one |
+| Esc | Restore the value |
+| Ctrl+Enter | Save and open the next invoice |
+| Alt+K | Skip |
+
+Every review is kept beside the machine's own result, which is never changed. If two people open
+the same invoice, the second one to save is told, and nothing is overwritten. Finished invoices can
+be downloaded as CSV or JSON.
+
+### Surviving crashes
+
 
 - A document and its job are saved in one transaction, after the file is safely on disk.
 - A worker holds a job through a lease that it keeps renewing. If the worker dies, the lease runs
