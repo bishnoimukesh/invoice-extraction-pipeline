@@ -3,12 +3,13 @@ import logging
 import signal
 from pathlib import Path
 
+import psycopg
 import uvicorn
 
 from invoicebench.confidence import ConfidenceModel
 from invoicebench.extract import build
 
-from . import demo
+from . import demo, labels
 from .api import create_app
 from .config import Config
 from .judge import Judge
@@ -26,12 +27,19 @@ def main(argv: list[str] | None = None) -> int:
     sample = commands.add_parser("demo", help="write a copy of the review screen without a server")
     sample.add_argument("invoices", nargs="+", type=Path, help="these become public with the demo")
     sample.add_argument("--out", type=Path, required=True)
+    learn = commands.add_parser("labels", help="save reviews as labelled data for the benchmark")
+    learn.add_argument("out", type=Path, help="keep this private: it holds your invoices")
     args = parser.parse_args(argv)
     config = Config()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
 
     if args.command == "demo":
         demo.build(args.invoices, args.out)
+        return 0
+    if args.command == "labels":
+        with psycopg.connect(config.database_url, autocommit=True) as conn:
+            counts = labels.export(conn, LocalStorage(config.storage), args.out)
+        print(", ".join(f"{count} {name}" for name, count in counts.items()))
         return 0
     if args.command == "api":
         uvicorn.run(create_app(config), host=args.host, port=args.port)

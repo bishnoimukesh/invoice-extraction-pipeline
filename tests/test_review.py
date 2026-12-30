@@ -5,10 +5,11 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
+from invoicebench import dataset
 from invoicebench.extract import Extraction, RulesExtractor
 from invoicebench.generate import generate
 from invoicebench.schema import FIELD_KINDS
-from invoiceflow import queue, review
+from invoiceflow import labels, queue, review
 from invoiceflow.api import create_app
 from invoiceflow.config import Config
 from invoiceflow.judge import Verdict
@@ -97,6 +98,21 @@ def test_export_has_only_finished_invoices_and_no_formulas(client, finished):
     ]
     table = list(csv.DictReader(io.StringIO(client.get("/export?format=csv").text)))
     assert len(table) == 2 and table[0]["vendor_name"] == "'=HYPERLINK(1)"
+
+
+def test_reviews_become_labels_but_trusted_values_do_not(conn, client, finished, storage, tmp_path):
+    document, untouched = finished(0), finished(1)
+    conn.execute("UPDATE extractions SET fields = jsonb_set(fields, '{tax,trusted}', 'true')")
+    conn.execute(
+        "UPDATE extractions SET fields = jsonb_set(fields, '{total,trusted}', 'true')")
+    saved = send(client, document).json()["id"]
+    send(client, document, {**RIGHT, "currency": "USD"}, saved)
+    counts = labels.export(conn, storage, tmp_path / "out")
+    [doc] = dataset.load(tmp_path / "out")
+    assert doc.id == document != untouched and doc.path.read_bytes().startswith(b"%PDF")
+    assert doc.labels["currency"] == "USD" and doc.labels["total"] == "1120.00"
+    assert "tax" not in doc.labels  # Trusted and not changed, so nobody confirmed it.
+    assert counts == {"documents": 1, "labels": 8, "corrections": 3}
 
 
 def test_page_images(client, finished):
