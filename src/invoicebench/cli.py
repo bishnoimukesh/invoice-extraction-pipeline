@@ -6,7 +6,7 @@ from pathlib import Path
 
 import anthropic
 
-from . import calibrate, cord, dataset, degrade, fatura, generate
+from . import calibrate, cord, dataset, degrade, fatura, gate, generate
 from .extract import ModelUnavailable, build
 from .run import Budget, run
 from .schema import FIELD_KINDS
@@ -104,6 +104,11 @@ def main(argv: list[str] | None = None) -> int:
                        help="results folder; use a new one after changing prompt or data")
     show = commands.add_parser("report", help="combine saved results into one table")
     show.add_argument("folder", type=Path)
+    check = commands.add_parser("gate", help="fail when results are worse than the saved ones")
+    check.add_argument("results", type=Path)
+    check.add_argument("baseline", type=Path)
+    check.add_argument("--model", required=True, help="result file name without .jsonl")
+    check.add_argument("--save", action="store_true", help="accept these results as the baseline")
     args = parser.parse_args(argv)
 
     if args.command == "generate":
@@ -145,6 +150,14 @@ def main(argv: list[str] | None = None) -> int:
             svg = calibrate.draw(dev, test, args.target, args.goal, title)
             args.chart.write_text(svg, encoding="utf-8")
         return 0
+    if args.command == "gate":
+        now = gate.snapshot(calibrate.load_results(args.results, args.model))
+        if args.save:
+            args.baseline.write_text(json.dumps(now) + "\n", encoding="utf-8", newline="\n")
+            return 0
+        good, message = gate.compare(json.loads(args.baseline.read_text(encoding="utf-8")), now)
+        print(message)
+        return 0 if good else 1
     if args.command == "report":
         print(report(merge(args.folder)))
         return 0
