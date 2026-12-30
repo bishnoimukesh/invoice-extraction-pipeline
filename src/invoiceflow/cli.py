@@ -8,6 +8,7 @@ import uvicorn
 from invoicebench.confidence import ConfidenceModel
 from invoicebench.extract import build
 
+from . import demo
 from .api import create_app
 from .config import Config
 from .judge import Judge
@@ -22,10 +23,16 @@ def main(argv: list[str] | None = None) -> int:
     api.add_argument("--host", default="127.0.0.1", help="there is no login, so keep this local")
     api.add_argument("--port", type=int, default=8000)
     commands.add_parser("worker", help="process waiting invoices")
+    sample = commands.add_parser("demo", help="write a copy of the review screen without a server")
+    sample.add_argument("invoices", nargs="+", type=Path, help="these become public with the demo")
+    sample.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     config = Config()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
 
+    if args.command == "demo":
+        demo.build(args.invoices, build(config.extractor), args.out)
+        return 0
     if args.command == "api":
         uvicorn.run(create_app(config), host=args.host, port=args.port)
         return 0

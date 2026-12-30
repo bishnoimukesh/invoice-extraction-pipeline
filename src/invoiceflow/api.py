@@ -128,7 +128,7 @@ def create_app(config: Config | None = None) -> FastAPI:
             ).fetchall()
         return row
 
-    @app.get("/documents/{document_id}/pages/{number}", response_class=Response)
+    @app.get("/documents/{document_id}/pages/{number}.png", response_class=Response)
     def page_image(document_id: UUID, number: int) -> Response:
         """The page exactly as it was read, so saved positions line up with it."""
         with pool.connection() as conn:

@@ -6,6 +6,9 @@ when its measured chance of being correct is high enough, and to send the rest t
 **Status: in progress.** The benchmark, the job pipeline and the review screen work. Confidence
 scoring is built but not trained yet, so for now a person checks every invoice.
 
+**[Try the review screen](https://bishnoimukesh.github.io/invoice-extraction-pipeline/demo/)** in
+your browser, with made-up invoices. Nothing you type leaves the page.
+
 ## Benchmark
 
 Needs Python 3.11 or later and [uv](https://docs.astral.sh/uv/).
@@ -129,6 +132,13 @@ one at a time before the invoice can be saved.
 Every review is kept beside the machine's own result, which is never changed. If two people open
 the same invoice, the second one to save is told, and nothing is overwritten. Finished invoices can
 be downloaded as CSV or JSON.
+
+The public demo in [`demo/`](demo) is the same screen with saved results and no server. After
+changing the screen, rebuild it from generated invoices only:
+
+```bash
+uv run invoiceflow demo data/generated/gen-0000[0-5].pdf --out demo
+```
 
 ### Surviving crashes
 

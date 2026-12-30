@@ -101,9 +101,9 @@ def test_export_has_only_finished_invoices_and_no_formulas(client, finished):
 
 def test_page_images(client, finished):
     document = finished(0)
-    image = client.get(f"/documents/{document}/pages/0")
+    image = client.get(f"/documents/{document}/pages/0.png")
     assert image.content.startswith(b"\x89PNG") and image.headers["x-page-count"] == "1"
-    assert client.get(f"/documents/{document}/pages/1").status_code == 404
+    assert client.get(f"/documents/{document}/pages/1.png").status_code == 404
 
 
 @pytest.mark.parametrize("path", ["/", "/review", "/style.css"])

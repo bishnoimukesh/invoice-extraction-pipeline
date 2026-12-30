@@ -109,7 +109,7 @@
 
   async function showPages(id) {
     $("pages").replaceChildren();
-    const url = n => `documents/${id}/pages/${n}`;
+    const url = n => `documents/${id}/pages/${n}.png`;
     const shown = current, first = await get(url(0));
     await first.blob();
     if (current !== shown) return;

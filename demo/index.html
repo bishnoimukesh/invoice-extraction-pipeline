@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Invoices</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  main { max-width: 64rem; margin: 0 auto; padding: 2rem 1.25rem; }
+  header { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; justify-content: space-between; }
+  #summary { color: var(--quiet); margin: .5rem 0 1.5rem; }
+  .add { display: block; background: var(--sheet); padding: 1rem 1.25rem; border-radius: 4px; }
+  .add input { font: inherit; display: block; margin-top: .4rem; max-width: 100%; }
+  .scroll { overflow-x: auto; background: var(--sheet); margin-top: 1rem; border-radius: 4px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: .6rem 1.25rem; vertical-align: top; }
+  td { border-top: 1px solid var(--rule); overflow-wrap: anywhere; }
+  td:nth-child(3) { color: var(--quiet); }
+  .wait { background: linear-gradient(var(--pen), var(--pen)) 0 50% / 5px 70% no-repeat; }
+</style>
+<main>
+  <header><h1>Invoices</h1><a class="button main" id="start" href="review" hidden>Review waiting invoices</a></header>
+  <p id="summary"></p>
+  <label class="add">Add invoices (PDF, PNG or JPEG, up to 20 MB each)
+    <input id="files" type="file" multiple accept=".pdf,.png,.jpg,.jpeg"></label>
+  <p id="message" role="status"></p>
+  <div class="scroll"><table>
+    <thead><tr><th>File</th><th>State</th><th>Why</th></tr></thead><tbody id="rows"></tbody>
+  </table></div>
+  <p id="export" hidden>Download finished invoices as <a href="export?format=csv">CSV</a> or <a href="export">JSON</a>.</p>
+</main>
+<script src="data.js"></script>
+<script src="demo.js"></script>
+<script>
+  const $ = id => document.getElementById(id);
+  // File names and extracted text are untrusted, so they are only ever set as text.
+  const el = (tag, props = {}) => Object.assign(document.createElement(tag), props);
+  let last = "";
+
+  function state(d) {
+    if (d.state !== "done") return { queued: "Waiting to be read", running: "Being read", failed: "Could not be read" }[d.state];
+    return d.reviewed ? "Reviewed" : d.review === "approved" ? "Approved" : "Needs review";
+  }
+
+  async function refresh() {
+    try {
+      const [docs, stats] = await Promise.all(["documents", "statistics"].map(async url => {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error();
+        return response.json();
+      }));
+      const now = JSON.stringify([docs, stats]);
+      if (now === last) return;  // Leave the table alone so keyboard focus is kept.
+      last = now;
+      const time = stats.median_review_seconds;
+      $("summary").textContent = stats.read ? `${stats.read} read, ${stats.approved} approved without a person, ${stats.waiting} waiting for review.`
+        + (time == null ? "" : ` A review usually takes ${Math.round(time)} seconds.`) : "Add an invoice to start.";
+      $("start").hidden = !stats.waiting;
+      $("export").hidden = !(stats.approved + stats.reviewed);
+      $("rows").replaceChildren(...docs.map(d => {
+        const row = el("tr"), name = el("td"), result = el("td", { textContent: state(d) });
+        name.append(d.state === "done" ? el("a", { href: `review?id=${d.id}`, textContent: d.filename }) : d.filename);
+        if (d.state === "done" && d.review === "needs_review" && !d.reviewed) result.className = "wait";
+        if (d.state === "failed") {
+          const again = el("button", { textContent: "Read again" });
+          again.onclick = async () => { await fetch(`documents/${d.id}/retry`, { method: "POST" }); refresh(); };
+          result.append(el("br"), again);
+        }
+        row.append(name, result, el("td", { textContent: d.last_error ?? d.reason ?? "" }));
+        return row;
+      }));
+    } catch { $("message").textContent = "Cannot reach the server. Trying again."; last = ""; }
+  }
+
+  $("files").onchange = async event => {
+    const notes = [];
+    for (const file of event.target.files) {
+      const body = new FormData();
+      body.append("file", file);
+      try {
+        const response = await fetch("documents", { method: "POST", body });
+        const reply = await response.json();
+        notes.push(`${file.name}: ${!response.ok ? reply.detail : reply.created ? "added" : "already uploaded"}`);
+      } catch { notes.push(`${file.name}: upload failed`); }
+      $("message").textContent = notes.join(". ");
+    }
+    event.target.value = "";
+    refresh();
+  };
+  refresh();
+  setInterval(refresh, 2000);
+</script>
+</html>
