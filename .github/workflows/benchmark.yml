@@ -7,7 +7,7 @@ on:
       dataset:
         description: Which data to read
         type: choice
-        options: [fatura-dev, fatura-scan-dev, fatura-scan-heldout, cord-dev, cord-test]
+        options: [fatura-dev, fatura-heldout, fatura-scan-dev, fatura-scan-heldout, cord-dev, cord-test]
       limit:
         description: How many documents to read
         default: "40"

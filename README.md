@@ -178,6 +178,10 @@ every detail (95% interval 60.7% to 78.5%). Trusting tables that add up to the p
 tried and rejected: 81 did, but only 61 of those were right in every detail (75%, interval 65% to
 83%). Wrong names and quantities, and extra rows without a price, do not change the sum.
 
+A second read by Qwen3-VL 2B helps more. The two models gave the same table for 62 receipts. All 62 had
+the right amounts, but only 56 were right in every detail (90%, interval 80% to 96%). That is still too
+few to skip review.
+
 The review screen still shows whether the rows add up while they are edited. Rows can be corrected, added
 and removed.
 
@@ -226,13 +230,16 @@ were trusted and left alone, because nobody confirmed them.
 
 The [accuracy check](.github/workflows/accuracy.yml) reads 32 invoices with a free model on every
 pull request that changes the extraction. It fails when more fields break than are fixed. An
-unchanged version [passed](https://github.com/bishnoimukesh/invoice-extraction-pipeline/actions/runs/52837583387),
+unchanged version [passed](https://github.com/bishnoimukesh/invoice-extraction-pipeline/actions/runs/52840532233),
 and a deliberately broken prompt
-[was stopped](https://github.com/bishnoimukesh/invoice-extraction-pipeline/actions/runs/52837586071).
+[was stopped](https://github.com/bishnoimukesh/invoice-extraction-pipeline/actions/runs/52843451658).
 The baseline comes from two identical runs, and the 3 of 288 fields that differed between them are
 not compared. It allows a net loss of 8 fields, so it catches clear damage, not small losses.
 
 ## Design choices
+
+The reasons behind the main decisions, and what was tried and rejected, are in the
+[design notes](docs/design.md).
 
 - **Failures count as errors.** An unreadable invoice is wrong on every labelled field.
 - **Ambiguous dates are not guessed.** 03/04/2024 never silently matches either reading.

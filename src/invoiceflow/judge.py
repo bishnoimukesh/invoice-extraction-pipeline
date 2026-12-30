@@ -69,7 +69,8 @@ class Judge:
 
     def _table(self, first: Extraction, lines: list[ocr.Line]) -> dict | None:
         """Line items always go to a person. Adding up to the subtotal is not proof enough: on 81
-        receipts where they did, only 61 tables were right in every detail."""
+        receipts where they did, only 61 tables were right in every detail. Two models that agree
+        were better, with 56 of 62, but still not good enough."""
         if first.items is None and first.items_error is None:
             return None
         rows = items.standard(first.items or [])
