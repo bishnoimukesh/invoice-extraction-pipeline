@@ -1,0 +1,33 @@
+{
+  "weights": {
+    "found": 0.9428438231379765,
+    "quote_on_page": 0.5611519917812138,
+    "quote_gives_value": 1.4189020318991237,
+    "value_on_page": 1.1939284246355828,
+    "clear_print": -0.30691379051207635,
+    "label_nearby": 0.5503548592962605,
+    "no_other_label": 2.1164538284234546,
+    "single_candidate": 0.11009394780195804,
+    "sums_agree": -0.15100809311416757,
+    "second_read_agrees": 2.680450027455378,
+    "field:invoice_number": 0.0,
+    "field:issue_date": 0.0,
+    "field:due_date": 0.0,
+    "field:vendor_name": 0.0,
+    "field:buyer_name": 0.0,
+    "field:currency": 0.0,
+    "field:subtotal": 0.15490367544047107,
+    "field:tax": -0.2824495418443854,
+    "field:total": 0.12803707237337705
+  },
+  "bias": -5.145847133803156,
+  "threshold": 0.9103036560794806,
+  "trained_on": "cord-dev.jsonl",
+  "extractor": "open/qwen3-vl:4b-instruct",
+  "second": "open/qwen3-vl:2b-instruct",
+  "fields": [
+    "subtotal",
+    "tax",
+    "total"
+  ]
+}

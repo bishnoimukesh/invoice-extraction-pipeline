@@ -57,6 +57,6 @@ def tradeoff(
         a, b = chosen
         out.append(f'<circle cx="{x(a):.1f}" cy="{y(b):.1f}" r="5" fill="{COLORS[0]}" '
                    'stroke="#ffffff" stroke-width="2"/>')
-        out.append(text(x(a), y(b) + 26, f"Chosen: {a:.0%} approved, {b:.1%} correct", INK,
-                        'text-anchor="middle" font-weight="600"'))
+        out.append(text(x(a) - 16, y(b) + 44, f"Chosen: {a:.0%} approved, {b:.1%} correct", INK,
+                        'text-anchor="end" font-weight="600"'))
     return "\n".join([*out, "</svg>", ""])

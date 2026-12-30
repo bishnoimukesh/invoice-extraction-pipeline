@@ -34,6 +34,7 @@ class ConfidenceModel:
     # The scores describe one extractor and one second reader, and mean nothing for others.
     extractor: str = ""
     second: str | None = None
+    fields: list[str] | None = None  # The fields it was trained on. It never approves others.
 
     def score(self, field: str, facts: dict[str, float]) -> float:
         z = self.bias + self.weights.get(f"field:{field}", 0.0)
@@ -41,7 +42,9 @@ class ConfidenceModel:
         return 1 / (1 + math.exp(-max(-30.0, min(30.0, z))))
 
     def trusts(self, field: str, facts: dict[str, float]) -> bool:
-        return self.threshold is not None and self.score(field, facts) >= self.threshold
+        if self.threshold is None or (self.fields is not None and field not in self.fields):
+            return False
+        return self.score(field, facts) >= self.threshold
 
     def save(self, path: Path) -> None:
         path.write_text(json.dumps(asdict(self), indent=2) + "\n", encoding="utf-8")
@@ -61,7 +64,9 @@ def train(examples: list[Example], without: tuple[str, ...] = ()) -> ConfidenceM
     # No class weighting: it would make the scores wrong as probabilities.
     fitted = LogisticRegression(max_iter=5000).fit(rows, [e.correct for e in examples])
     weights = dict(zip(names, map(float, fitted.coef_[0]), strict=True))
-    return ConfidenceModel(weights, float(fitted.intercept_[0]))
+    return ConfidenceModel(
+        weights, float(fitted.intercept_[0]), fields=sorted({e.field for e in examples})
+    )
 
 
 def choose_threshold(scored: list[tuple[float, bool]], target: float) -> float | None:
